@@ -64,4 +64,4 @@ jobs:
         shell: powershell
         run: |
           $files = (Get-ChildItem dist -File).FullName
-          gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes
+          gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --verify-tag --title "Media Downloader Modern $env:GITHUB_REF_NAME" --notes "Installer: MediaDownloaderModern-*.setup.exe. Portable: MediaDownloaderQt6-*.zip. Changes are listed in the changelog file."
