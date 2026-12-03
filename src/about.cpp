@@ -73,7 +73,9 @@ void about::retranslateUi()
 
 	auto m = about.arg( version,vv,QtVersion,copyright,COPYRIGHT,email,website,license ) ;
 
-	m_ctx.Ui().textBrowser->setText( m ) ;
+	auto intro = QObject::tr( "A redesigned frontend by sscoob, based on Media Downloader %1 by Francis Banyikwa." ).arg( UPSTREAM_VERSION ) ;
+	auto title = QStringLiteral( "<center><h2>Media Downloader Modern</h2><p>%1</p><a href=\"https://github.com/sscoob/media-downloader-modern\">sscoob/media-downloader-modern</a></center>" ).arg( intro.toHtmlEscaped() ) ;
+	m_ctx.Ui().textBrowser->setHtml( title + m ) ;
 }
 
 void about::tabEntered()

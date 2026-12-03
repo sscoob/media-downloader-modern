@@ -1,4 +1,8 @@
 
+Media Downloader Modern 6.0.0
+ - New Qt frontend with light and dark themes, grouped settings and a file library toolbar.
+ - Windows packages and self-updates are separate from Media Downloader 5.6.8.
+
 Version 1.0.0(Jan 30th, 2021)
  - The GUI can be used to download any media supported by youtube-dl.
  - The GUI can show all available media a url can offer.

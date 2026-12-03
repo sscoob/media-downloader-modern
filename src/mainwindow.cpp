@@ -20,6 +20,7 @@
 #include "mainwindow.h"
 #include "utility.h"
 #include "tabmanager.h"
+#include "modern/theme.h"
 
 #include "context.hpp"
 #include "settings.h"
@@ -45,6 +46,9 @@ MainWindow::MainWindow( QApplication& app,
 	m_shortcut( this )
 {
 	m_logger.setContext( m_tabManager.ctx() ) ;
+
+	// The old layout stays in mainwindow.ui, this moves its widgets into the new one
+	modern::buildShell( this,m_ui.get() ) ;
 
 	MainWindow::setUpSignals( this ) ;
 
@@ -149,6 +153,8 @@ void MainWindow::keyPressEvent( QKeyEvent * e )
 void MainWindow::retranslateUi()
 {
 	m_ui.retranslateUi( this ) ;
+
+	modern::retranslateShell() ;
 }
 
 void MainWindow::setTitle( const QString& m )
@@ -220,7 +226,7 @@ void MainWindow::notifyOnAllDownloadComplete( const QString& e )
 
 MainWindow::~MainWindow()
 {
-	m_settings.saveMainWindowDimensions( this->window()->geometry() ) ;
+	m_settings.saveMainWindowDimensions( this->window()->saveGeometry() ) ;
 }
 
 MainWindow * MainWindow::m_mainWindow ;

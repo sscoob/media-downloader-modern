@@ -711,15 +711,7 @@ configure::configure( const Context& ctx ) :
 
 	if( !utility::platformIsWindows() ){
 
-		auto systemProxyHeight = m_ui.rbUseSystemProxy->height() ;
 		m_ui.rbUseSystemProxy->hide() ;
-
-		const auto& fromEnv = m_ui.rbGetFromEnv ;
-
-		fromEnv->move( fromEnv->x(),fromEnv->y() - systemProxyHeight ) ;
-
-		const auto& manual = m_ui.rbUseManualProxy ;
-		manual->move( manual->x(),manual->y() - systemProxyHeight ) ;
 	}
 
 	if( proxy_type.manual() ){
@@ -1031,6 +1023,9 @@ void configure::populateOptionsTable( const engines::engine& s,int selectRow )
 
 	m_ui.cbDenoEnableAutoDownload->setChecked( m_settings.denoEnableAutoDownload() ) ;
 
+	m_ui.lineEditConfigureTextEncoding->setVisible( true ) ;
+	m_ui.cbDenoEnableAutoDownload->hide() ;
+
 	if( s.supportingEngine() ){
 
 		if( s.name() == "deno" ){
@@ -1044,8 +1039,6 @@ void configure::populateOptionsTable( const engines::engine& s,int selectRow )
 
 		return ;
 	}
-
-	m_ui.cbDenoEnableAutoDownload->setVisible( false ) ;
 
 	m_downloadEngineDefaultOptions.forEach( [ &s,this ]( const configure::downloadDefaultOptions::qOpts& opts ){
 

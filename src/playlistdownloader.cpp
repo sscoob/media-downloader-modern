@@ -18,6 +18,7 @@
  */
 
 #include "playlistdownloader.h"
+#include "modern/theme.h"
 #include "tabmanager.h"
 #include "tableWidget.h"
 #include "networkAccess.h"
@@ -125,7 +126,7 @@ playlistdownloader::playlistdownloader( Context& ctx ) :
 
 	auto ww = m_ctx.Settings().thumbnailWidth( settings::tabName::playlist ) ;
 
-	m_table.get().setColumnWidth( 0,ww ) ;
+	m_table.get().setColumnWidth( 0,ww + 20 ) ;
 
 	m_table.setCurrentItemChanged( m_table.startPosition() ) ;
 
@@ -1374,7 +1375,7 @@ void playlistdownloader::networkData( utility::networkReply m )
 		auto width = m_settings.thumbnailWidth( settings::tabName::playlist ) ;
 		auto height = m_settings.thumbnailHeight( settings::tabName::playlist ) ;
 
-		auto img = pixmap.scaled( width,height ) ;
+		auto img = modern::coverThumbnail( pixmap,width,height ) ;
 
 		this->showEntry( { img,s,m.media() },true ) ;
 	}else{
@@ -1430,7 +1431,7 @@ void playlistdownloader::setThumbnail( const std::vector< QByteArray >& fileName
 				auto w = m_parent.m_settings.thumbnailWidth( a ) ;
 				auto h = m_parent.m_settings.thumbnailHeight( a ) ;
 
-				return pixmap.scaled( w,h ) ;
+				return modern::coverThumbnail( pixmap,w,h ) ;
 			}
 
 			return pixmap ;
@@ -1538,7 +1539,7 @@ void playlistdownloader::resizeTable( playlistdownloader::size s )
 
 		if( s == playlistdownloader::size::toggle ){
 
-			return m_ui.pbPLPasteClipboard->isVisible() ;
+			return !m_ui.pbPLPasteClipboard->isHidden() ;
 		}else{
 			return s == playlistdownloader::size::large ;
 		}
@@ -1556,14 +1557,10 @@ void playlistdownloader::resizeTable( playlistdownloader::size s )
 	if( e ){
 
 		m_ui.pbPLChangeTableSize->setToolTip( tr( "Show Controls" ) ) ;
-		m_ui.pbPLChangeTableSize->setText( tr( "Show" ) ) ;
-
-		m_ui.tableWidgetPl->resize( 771,446 ) ;
+		m_ui.pbPLChangeTableSize->setText( tr( "Show Controls" ) ) ;
 	}else{
 		m_ui.pbPLChangeTableSize->setToolTip( tr( "Hide Controls" ) ) ;
-		m_ui.pbPLChangeTableSize->setText( tr( "Hide" ) ) ;
-
-		m_ui.tableWidgetPl->resize( 771,281 ) ;
+		m_ui.pbPLChangeTableSize->setText( tr( "Hide Controls" ) ) ;
 	}
 }
 

@@ -19,6 +19,8 @@
 
 #include "themes.h"
 
+#include "modern/theme.h"
+
 #include <QJsonDocument>
 
 themes::themes( const QString& themeName,const QString& themePath )  :
@@ -281,6 +283,10 @@ void themes::set( QApplication& app ) const
 		}
 	}
 
+	// The built in dark themes are files the user may have edited
+	bool customized = false ;
+	QString toolTip ;
+
 	if( this->usingThemes() ){
 
 		if( m_theme == "Light" ){
@@ -302,10 +308,19 @@ void themes::set( QApplication& app ) const
 					this->setDefaultTheme( app ) ;
 				}else{
 					this->setTheme( app,obj ) ;
+
+					customized = obj != this->defaultDarkTheme() && obj != this->defaultPureDarkTheme() ;
+
+					if( customized ){
+
+						toolTip = obj.value( "QToolTipStyleSheet" ).toString() ;
+					}
 				}
 			}
 		}
 	}
+
+	modern::applyTheme( app,m_theme,customized,toolTip ) ;
 }
 
 namespace Themes

@@ -314,7 +314,7 @@ public:
 	void setUseSystemProvidedVersionIfAvailable( bool ) ;
 	void setMaxConcurrentDownloads( int ) ;
 	void setTabNumber( int ) ;
-	void saveMainWindowDimensions( const QRect& ) ;
+	void saveMainWindowDimensions( const QByteArray& ) ;
 	void openUrl( const QString& ) ;
 	void setEnableLibraryTab( bool ) ;
 	void setMonitorClipboardUrl( bool,settings::tabName ) ;

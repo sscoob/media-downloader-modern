@@ -209,6 +209,11 @@ void versionInfo::ckMDUpdate( versionInfo::printVinfo vInfo,
 
 		auto lvs = obj.value( "tag_name" ).toString() ;
 
+		if( lvs.startsWith( QLatin1Char( 'v' ) ) ){
+
+			lvs.remove( 0,1 ) ;
+		}
+
 		if( lvs == "0.0.0" ){
 
 			lvs = VersionInfo::getGitVersion( obj.value( "body" ).toString() ) ;

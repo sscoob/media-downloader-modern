@@ -1,0 +1,48 @@
+[Setup]
+AppId={{DA058023-621D-4E80-8EE4-9086E5D91259}
+AppName=Media Downloader Modern
+AppVersion=@PGR_VERSION@
+AppPublisher=sscoob
+AppCopyright=Frontend by sscoob. Media Downloader copyright @COPYRIGHT_YEARS@ Francis Banyikwa.
+AppPublisherURL=https://github.com/sscoob/media-downloader-modern
+AppUpdatesURL=https://github.com/sscoob/media-downloader-modern/releases
+DefaultDirName={autopf}\Media Downloader Modern
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+LicenseFile=@CMAKE_CURRENT_SOURCE_DIR@\LICENSE.txt
+OutputDir=@OUTPUT_PATH@
+OutputBaseFilename=MediaDownloaderModern-@PGR_VERSION@.setup
+SetupIconFile=@CMAKE_CURRENT_SOURCE_DIR@\src\media-downloader.ico
+UninstallDisplayIcon={app}\media-downloader.exe
+DisableProgramGroupPage=yes
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplicationsFilter=media-downloader.exe
+
+[Tasks]
+Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
+[Files]
+Source: "@LIBRARIES_LOCATION@\media-downloader.exe"; DestDir: "{app}"
+Source: "@LIBRARIES_LOCATION@\*.dll"; DestDir: "{app}"
+Source: "@LIBRARIES_LOCATION@\LICENSE.txt"; DestDir: "{app}"
+Source: "@LIBRARIES_LOCATION@\3rdParty\*"; DestDir: "{app}\3rdParty"; Flags: recursesubdirs
+Source: "@LIBRARIES_LOCATION@\translations\*"; DestDir: "{app}\translations"
+Source: "@LIBRARIES_LOCATION@\licenses\*"; DestDir: "{app}\licenses"
+Source: "@LIBRARIES_LOCATION@\platforms\*"; DestDir: "{app}\platforms"
+Source: "@LIBRARIES_LOCATION@\iconengines\*"; DestDir: "{app}\iconengines"
+Source: "@LIBRARIES_LOCATION@\imageformats\*"; DestDir: "{app}\imageformats"
+Source: "@LIBRARIES_LOCATION@\tls\*"; DestDir: "{app}\tls"
+Source: "@LIBRARIES_LOCATION@\styles\*"; DestDir: "{app}\styles"; Flags: skipifsourcedoesntexist
+Source: "@LIBRARIES_LOCATION@\generic\*"; DestDir: "{app}\generic"; Flags: skipifsourcedoesntexist
+Source: "@LIBRARIES_LOCATION@\networkinformation\*"; DestDir: "{app}\networkinformation"; Flags: skipifsourcedoesntexist
+
+[Icons]
+Name: "{autoprograms}\Media Downloader Modern"; Filename: "{app}\media-downloader.exe"
+Name: "{autodesktop}\Media Downloader Modern"; Filename: "{app}\media-downloader.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\media-downloader.exe"; Description: "{cm:LaunchProgram,Media Downloader Modern}"; Flags: nowait postinstall skipifsilent

@@ -20,6 +20,7 @@
 #include "tableWidget.h"
 #include "utility.h"
 #include "reportFinished.h"
+#include "modern/theme.h"
 
 #include <QHeaderView>
 #include <QBuffer>
@@ -225,7 +226,7 @@ void tableWidget::replace( tableWidget::entry e,int r,sizeHint s )
 
 	auto label = new QLabel() ;
 	label->setAlignment( Qt::AlignCenter ) ;
-	label ->setPixmap( m_items[ row ].thumbnail ) ;
+	label ->setPixmap( modern::roundedThumbnail( m_items[ row ].thumbnail ) ) ;
 
 	m_table.setCellWidget( r,0,label ) ;
 
@@ -237,6 +238,21 @@ void tableWidget::replace( tableWidget::entry e,int r,sizeHint s )
 	}
 
 	item->setText( m_items[ row ].uiText ) ;
+
+	this->updateModernRoles( r ) ;
+}
+
+void tableWidget::updateModernRoles( int row )
+{
+	auto item = m_table.item( row,1 ) ;
+
+	if( item ){
+
+		const auto& m = this->item( row ) ;
+
+		item->setData( modern::StateRole,m.runningState ) ;
+		item->setData( modern::TitleRole,m.title.trimmed().isEmpty() ? m.url : m.title ) ;
+	}
 }
 
 void tableWidget::replace( const QJsonArray& array,int row )
@@ -288,7 +304,7 @@ int tableWidget::addItem( tableWidget::entry e,tableWidget::sizeHint s )
 
 	auto label = new QLabel() ;
 	label->setAlignment( Qt::AlignHCenter | Qt::AlignVCenter ) ;
-	label->setPixmap( entry.thumbnail ) ;
+	label->setPixmap( modern::roundedThumbnail( entry.thumbnail ) ) ;
 
 	m_table.setCellWidget( row,0,label ) ;
 
@@ -303,6 +319,8 @@ int tableWidget::addItem( tableWidget::entry e,tableWidget::sizeHint s )
 
 	m_table.setItem( row,1,item ) ;
 
+	this->updateModernRoles( row ) ;
+
 	return row ;
 }
 
@@ -311,6 +329,8 @@ void tableWidget::setStateAsRunning( int row,bool runningRecursively )
 	auto& m              = this->item( row ) ;
 	m.runningState       = reportFinished::finishedStatus::running() ;
 	m.runningRecursively = runningRecursively ;
+
+	this->updateModernRoles( row ) ;
 }
 
 void tableWidget::setRunningState( const QString& s,int row )
@@ -318,6 +338,8 @@ void tableWidget::setRunningState( const QString& s,int row )
 	auto& m              = this->item( row ) ;
 	m.runningState       = s ;
 	m.runningRecursively = false ;
+
+	this->updateModernRoles( row ) ;
 }
 
 bool tableWidget::isRunning( int row ) const

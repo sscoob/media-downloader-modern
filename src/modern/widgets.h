@@ -1,0 +1,71 @@
+/*
+ *  Media Downloader Modern: presentation layer on top of Media Downloader.
+ *  Licensed under GPLv2+, same as the rest of the project.
+ */
+
+#ifndef MODERN_WIDGETS_H
+#define MODERN_WIDGETS_H
+
+#include <QComboBox>
+#include <QLineEdit>
+#include <QObject>
+#include <QEvent>
+#include <QFrame>
+#include <QList>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QWidget>
+
+#include <functional>
+
+namespace modern
+{
+	// Runs a function when one of the given events reaches the widget.
+	class Watch : public QObject
+	{
+	public:
+		using Function = std::function< void() > ;
+		Watch( QWidget * w,QList< QEvent::Type > events,Function f ) :
+			QObject( w ),m_events( std::move( events ) ),m_function( std::move( f ) )
+		{
+			w->installEventFilter( this ) ;
+		}
+		bool eventFilter( QObject *,QEvent * e ) override
+		{
+			if( m_events.contains( e->type() ) ){
+
+				m_function() ;
+			}
+
+			return false ;
+		}
+	private:
+		QList< QEvent::Type > m_events ;
+		Function m_function ;
+	} ;
+
+	// "target" is visible only while the download code keeps "source" visible.
+	void showTogether( QWidget * source,QWidget * target ) ;
+
+	// A button that is only on screen while it can be used, like Cancel.
+	void hideWhenDisabled( QPushButton * ) ;
+
+	// Big rounded url input holding the url line edit, its side buttons and the main action.
+	QFrame * urlField( QWidget * parent,QLineEdit *,const QString& placeholder,const QList< QWidget * >& trailing ) ;
+
+	// Auto, Best, 1080p, 720p, MP3 + the existing full preset menu and an Advanced toggle.
+	// "advanced" is the collapsible area, hidden to start with.
+	QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPushButton * menu,QWidget * advanced ) ;
+
+	// Label on the left, the given widgets on the right.
+	QWidget * formRow( QWidget * parent,QWidget * label,const QList< QWidget * >& widgets ) ;
+
+	// Centered icon + text shown over an empty table
+	void emptyState( QTableWidget *,const QString& icon,const QString& title,const QString& text ) ;
+
+	// Card style rows for the batch and playlist tables
+	void installRowDelegate( QTableWidget * ) ;
+}
+
+#endif

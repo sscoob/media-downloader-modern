@@ -18,6 +18,7 @@
  */
 
 #include "settings.h"
+#include "modern/theme.h"
 #include "utility.h"
 #include "locale_path.h"
 #include "logger.h"
@@ -352,23 +353,7 @@ QString settings::playlistRangeHistoryLastUsed( const QString& engineName )
 
 QString settings::gitHubDownloadUrl()
 {
-	QString channel = utility::runningGitVersion() ? "git" : "release" ;
-
-	auto m = this->getOption( "WindowsUpdateChannel",channel ) ;
-
-	const auto& e = utility::fakeRunningVersionOfMediaDownloader() ;
-
-	if( !e.isEmpty() ){
-
-		m = utility::runningGitVersion( e ) ? "git" : "release" ;
-	}
-
-	if( m.compare( "release",Qt::CaseInsensitive ) == 0 ){
-
-		return "https://api.github.com/repos/mhogomchungu/media-downloader/releases/latest" ;
-	}else{
-		return "https://api.github.com/repos/mhogomchungu/media-downloader-git/releases/latest" ;
-	}
+	return "https://api.github.com/repos/sscoob/media-downloader-modern/releases/latest" ;
 }
 
 std::unique_ptr< QSettings > settings::setConfig( const QString& path )
@@ -574,38 +559,17 @@ void settings::setTabNumber( int s )
 	m_settings.setValue( "TabNumber",s ) ;
 }
 
-void settings::saveMainWindowDimensions( const QRect& s )
+void settings::saveMainWindowDimensions( const QByteArray& s )
 {
-	auto x = QString::number( s.x() ) ;
-	auto y = QString::number( s.y() ) ;
-	auto w = QString::number( s.width() ) ;
-	auto h = QString::number( s.height() ) ;
-
-	auto m = QString( "%1 %2 %3 %4" ).arg( x,y,w,h ) ;
-
-	m_settings.setValue( "MainWindowDimensions",m ) ;
+	// Own key, the original app restores its window with MainWindowDimensions
+	m_settings.setValue( "ModernWindowGeometry",s ) ;
 }
 
 void settings::setMainWindowDimensions( QWidget * s )
 {
-	if( m_settings.contains( "MainWindowDimensions" ) ){
+	s->resize( 1080,720 ) ;
 
-		auto e = m_settings.value( "MainWindowDimensions" ).toString() ;
-
-		auto m = util::split( e," " ) ;
-
-		if( m.size() == 4 ){
-
-			auto x = m[ 0 ].toInt() ;
-			auto y = m[ 1 ].toInt() ;
-			auto w = m[ 2 ].toInt() ;
-			auto h = m[ 3 ].toInt() ;
-
-			s->setGeometry( { x,y,w,h } ) ;
-
-			s->setFixedSize( s->size() ) ;
-		}
-	}
+	s->restoreGeometry( m_settings.value( "ModernWindowGeometry" ).toByteArray() ) ;
 }
 
 int settings::tabNumber()
@@ -640,6 +604,26 @@ QIcon settings::getIcon( const QString& e )
 		auto m = "io.github.mhogomchungu.media-downloader" ;
 
 		return QIcon::fromTheme( m,QIcon( ":/media-downloader" ) ) ;
+
+	}
+
+	static const QHash< QString,QString > modernIcons{ { "clipboard","clipboard-paste" },
+							   { "recentlyUsed","history" },
+							   { "downloadOptions","settings" },
+							   { "video","play" },
+							   { "video_error","video-off" },
+							   { "folder","folder" },
+							   { "executable","terminal" },
+							   { "subscription","bookmark" },
+							   { "cookie","cookie" },
+							   { "clearFile","eraser" },
+							   { "extensions","puzzle" } } ;
+
+	auto it = modernIcons.find( e ) ;
+
+	if( it != modernIcons.end() ){
+
+		return modern::icon( it.value(),modern::tokens().muted ) ;
 
 	}else if( this->darkTheme() ){
 
@@ -1091,7 +1075,7 @@ QPixmap settings::defaultVideoThumbnailIcon( settings::tabName m )
 	auto width = this->thumbnailWidth( m ) ;
 	auto height = this->thumbnailHeight( m ) ;
 
-	return this->getIcon( "video" ).pixmap( width,height ) ;
+	return modern::placeholder( "film",width,height,modern::tokens().muted ) ;
 }
 
 QPixmap settings::defaultErrorVideoThumbnailIcon( settings::tabName m )
@@ -1099,7 +1083,7 @@ QPixmap settings::defaultErrorVideoThumbnailIcon( settings::tabName m )
 	auto width = this->thumbnailWidth( m ) ;
 	auto height = this->thumbnailHeight( m ) ;
 
-	return this->getIcon( "video_error" ).pixmap( width,height ) ;
+	return modern::placeholder( "video-off",width,height,modern::tokens().danger ) ;
 }
 
 bool settings::denoEnableAutoDownload()

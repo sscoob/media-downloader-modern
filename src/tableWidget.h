@@ -92,6 +92,7 @@ public:
 		m_table.item( row,1 )->setText( s ) ;
 	}
 	void setRunningState( const QString& s,int row ) ;
+	void updateModernRoles( int row ) ;
 	void setStateAsRunning( int row,bool runningRecursively ) ;
 	const QString& downloadingOptions( int row ) const
 	{

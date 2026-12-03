@@ -18,6 +18,7 @@
  */
 
 #include "batchdownloader.h"
+#include "modern/theme.h"
 #include "tabmanager.h"
 #include "mainwindow.h"
 #include "utils/miscellaneous.hpp"
@@ -626,7 +627,7 @@ void batchdownloader::showCustomContext()
 
 void batchdownloader::init_done()
 {
-	auto m = m_ctx.Engines().engineDirPaths().dataPath( "autoSavedList.json" ) ;
+	auto m = m_ctx.Engines().engineDirPaths().dataPath( "autoSavedListModern.json" ) ;
 
 	if( QFile::exists( m ) ){
 
@@ -913,7 +914,7 @@ void batchdownloader::setThumbnail( const std::vector< QByteArray >& fileNames,
 				auto w = m_parent.m_settings.thumbnailWidth( a ) ;
 				auto h = m_parent.m_settings.thumbnailHeight( a ) ;
 
-				return pixmap.scaled( w,h ) ;
+				return modern::coverThumbnail( pixmap,w,h ) ;
 			}
 
 			return pixmap ;
@@ -1372,6 +1373,7 @@ void batchdownloader::setVisibleWidgetOverMainTable( bool e )
 
 	m_ui.pbCancelSetTimeInterval->setVisible( e ) ;
 	m_ui.pbSetTimeIntervals->setVisible( e ) ;
+	m_ui.pbSetTimeIntervals->setText( m_widgetOverMainTable.showRenameUi() ? tr( "Rename" ) : tr( "Set" ) ) ;
 
 	if( m_widgetOverMainTable.showRenameUi() ){
 
@@ -2241,7 +2243,7 @@ void batchdownloader::setShowMetaData( bool e )
 		m_table.get().showColumn( 0 ) ;
 
 		auto m = m_settings.thumbnailWidth( settings::tabName::batch ) ;
-		m_table.get().setColumnWidth( 0,m ) ;
+		m_table.get().setColumnWidth( 0,m + 20 ) ;
 	}else{
 		m_table.get().hideColumn( 0 ) ;
 	}
@@ -2741,7 +2743,7 @@ void batchdownloader::networkData( utility::networkReply m )
 		auto w = m_settings.thumbnailWidth( a ) ;
 		auto h = m_settings.thumbnailHeight( a ) ;
 
-		auto p = pixmap.scaled( w,h ) ;
+		auto p = modern::coverThumbnail( pixmap,w,h ) ;
 
 		this->addItemUi( p,m.index(),m_table,m_ui,m.media() ) ;
 	}else{
@@ -3108,9 +3110,7 @@ void batchdownloader::addTextToUi( const QByteArray& data,int index )
 
 void batchdownloader::showHideControls()
 {
-	auto m = m_ui.tableWidgetBD->height() ;
-
-	bool show = m != 321 ;
+	bool show = m_ui.lineEditBDUrl->isHidden() ;
 
 	m_ui.lineEditBDUrl->setVisible( show ) ;
 	m_ui.pbBDPasteClipboard->setVisible( show ) ;
@@ -3122,13 +3122,6 @@ void batchdownloader::showHideControls()
 	m_ui.pbBDOptionsDownload->setVisible( show ) ;
 	m_ui.labelBDEngineName->setVisible( show ) ;
 	m_ui.cbEngineTypeBD->setVisible( show ) ;
-
-	if( m == 321 ){
-
-		m_ui.tableWidgetBD->resize( 771,441 ) ;
-	}else{
-		m_ui.tableWidgetBD->resize( 771,321 ) ;
-	}
 }
 
 void batchdownloader::enableAll()

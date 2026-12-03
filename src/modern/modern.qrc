@@ -1,0 +1,39 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+	<qresource prefix="/modern">
+		<file alias="arrow-up.svg">icons/arrow-up.svg</file>
+		<file alias="bookmark.svg">icons/bookmark.svg</file>
+		<file alias="chevron-ui.svg">icons/chevron-ui.svg</file>
+		<file alias="circle-alert.svg">icons/circle-alert.svg</file>
+		<file alias="circle-check.svg">icons/circle-check.svg</file>
+		<file alias="circle-x.svg">icons/circle-x.svg</file>
+		<file alias="clipboard-paste.svg">icons/clipboard-paste.svg</file>
+		<file alias="cookie.svg">icons/cookie.svg</file>
+		<file alias="download.svg">icons/download.svg</file>
+		<file alias="eraser.svg">icons/eraser.svg</file>
+		<file alias="film.svg">icons/film.svg</file>
+		<file alias="folder-open.svg">icons/folder-open.svg</file>
+		<file alias="folder.svg">icons/folder.svg</file>
+		<file alias="history.svg">icons/history.svg</file>
+		<file alias="house.svg">icons/house.svg</file>
+		<file alias="info.svg">icons/info.svg</file>
+		<file alias="library.svg">icons/library.svg</file>
+		<file alias="link.svg">icons/link.svg</file>
+		<file alias="list-plus.svg">icons/list-plus.svg</file>
+		<file alias="list-video.svg">icons/list-video.svg</file>
+		<file alias="list.svg">icons/list.svg</file>
+		<file alias="play.svg">icons/play.svg</file>
+		<file alias="plus.svg">icons/plus.svg</file>
+		<file alias="puzzle.svg">icons/puzzle.svg</file>
+		<file alias="refresh-cw.svg">icons/refresh-cw.svg</file>
+		<file alias="save.svg">icons/save.svg</file>
+		<file alias="settings.svg">icons/settings.svg</file>
+		<file alias="sliders-horizontal.svg">icons/sliders-horizontal.svg</file>
+		<file alias="terminal.svg">icons/terminal.svg</file>
+		<file alias="toggle-off.svg">icons/toggle-off.svg</file>
+		<file alias="toggle-on.svg">icons/toggle-on.svg</file>
+		<file alias="trash-2.svg">icons/trash-2.svg</file>
+		<file alias="video-off.svg">icons/video-off.svg</file>
+		<file alias="x.svg">icons/x.svg</file>
+	</qresource>
+</RCC>

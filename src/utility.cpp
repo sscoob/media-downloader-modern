@@ -1124,7 +1124,7 @@ void utility::saveDownloadList( const Context& ctx,tableWidget& tableWidget,bool
 
 		auto arr = utility::local::saveDownloadList( tableWidget,true ) ;
 
-		auto e = ctx.Engines().engineDirPaths().dataPath( "autoSavedList.json" ) ;
+		auto e = ctx.Engines().engineDirPaths().dataPath( "autoSavedListModern.json" ) ;
 
 		if( QFile::exists( e ) ){
 
@@ -1508,8 +1508,8 @@ bool utility::startedUpdatedVersion( settings& s,const utility::cliArguments& ca
 
 	auto ew = cpath.endsWith( "/" ) ;
 
-	const auto update_new  = ew ? cpath + "update_new" : cpath + "/update_new" ;
-	const auto update      = ew ? cpath + "update" : cpath + "/update" ;
+	const auto update_new  = ew ? cpath + "update_modern_new" : cpath + "/update_modern_new" ;
+	const auto update      = ew ? cpath + "update_modern" : cpath + "/update_modern" ;
 
 	QString updated_old ;
 

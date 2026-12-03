@@ -146,9 +146,9 @@ void engines::showBanner()
 		m_logger.add( utility::barLine(),id ) ;
 
 		m_logger.add( QObject::tr( "To Disable These Checks, Do The Following:-" ),id ) ;
-		m_logger.add( QObject::tr( "1. Go To \"Configure\" Tab." ),id ) ;
-		m_logger.add( QObject::tr( "2. Go To \"General Options\" Sub Tab." ),id ) ;
-		m_logger.add( QObject::tr( "3. Click \"Actions At StartUp\" Menu." ),id ) ;
+		m_logger.add( QObject::tr( "1. Go To \"Configure\" Tab." ).replace( "\"Configure\" Tab","\"Settings\"" ),id ) ;
+		m_logger.add( QObject::tr( "2. Go To \"General Options\" Sub Tab." ).replace( "\"General Options\" Sub Tab","\"General\"" ),id ) ;
+		m_logger.add( QObject::tr( "3. Click \"Actions At StartUp\" Menu." ).replace( "Click \"Actions At StartUp\" Menu","Find \"When the app starts\"" ),id ) ;
 		m_logger.add( QObject::tr( "4. Select \"Do Nothing\"." ),id ) ;
 
 		m_logger.add( utility::barLine(),id ) ;
@@ -293,7 +293,8 @@ engines::EnginesList::engine engines::getEngineByPath1( const QJsonObject& objec
 	if( !minVersion.isEmpty() ){
 
 		util::version min = minVersion ;
-		util::version cur = utility::compileTimeVersion() ;
+		// Extensions know about upstream's versions, not about this fork's
+		util::version cur = UPSTREAM_VERSION ;
 
 		if( min > cur ){
 
@@ -1339,8 +1340,8 @@ engines::enginePaths::enginePaths( settings& s )
 	m_binPath       = m_basePath + "/bin" ;
 	m_enginePath    = m_basePath + "/engines.v1" ;
 	m_dataPath      = m_basePath + "/data" ;
-	m_updatePath    = m_basePath + "/update" ;
-	m_updateNewPath = m_basePath + "/update_new" ;
+	m_updatePath    = m_basePath + "/update_modern" ;
+	m_updateNewPath = m_basePath + "/update_modern_new" ;
 	m_tmp           = m_basePath + "/tmp" ;
 
 	QDir dir ;
@@ -1358,11 +1359,11 @@ QString engines::enginePaths::socketPath()
 {
 	if( utility::platformIsWindows() ){
 
-		return "\\\\.\\pipe\\MediaDownloaderIPC" ;
+		return "\\\\.\\pipe\\MediaDownloaderModernIPC" ;
 	}else{
 		auto m = m_basePath + "/tmp" ;
 		QDir().mkpath( m ) ;
-		return m  + "/ipc" ;
+		return m  + "/MediaDownloaderModernIPC" ;
 	}
 }
 
