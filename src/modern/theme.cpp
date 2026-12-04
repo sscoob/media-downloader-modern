@@ -4,12 +4,14 @@
  */
 
 #include "theme.h"
+#include "motion.h"
 
 #include <QComboBox>
 #include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QGraphicsDropShadowEffect>
+#include <QHash>
 #include <QHeaderView>
 #include <QImageReader>
 #include <QBuffer>
@@ -77,9 +79,7 @@ namespace
 
 	QColor mix( const QColor& a,const QColor& b,qreal t )
 	{
-		return QColor::fromRgbF( a.redF() + ( b.redF() - a.redF() ) * t,
-					 a.greenF() + ( b.greenF() - a.greenF() ) * t,
-					 a.blueF() + ( b.blueF() - a.blueF() ) * t ) ;
+		return blend( a,b,t ) ;
 	}
 
 	// User made theme files only know about a QPalette, everything else is mixed from it.
@@ -156,10 +156,7 @@ QTabWidget::pane { border: 0; background: transparent; }
 QFrame[modern="sidebar"] { background: @sidebar; border: 0; border-right: 1px solid @border; }
 QFrame[modern="card"] { background: @surface; border: 1px solid @border; border-radius: 14px; }
 QFrame[modern="dialog"] { background: @surface; border: 1px solid @border; border-radius: 18px; }
-QFrame[modern="scrim"] { background: rgba(0,0,0,150); border: 0; }
 QFrame[modern="sheet"] { background: @window; border: 0; }
-QFrame[modern="field"] { background: @field; border: 1px solid @border; border-radius: 14px; }
-QFrame[modern="field"][focus="true"] { border: 1px solid @accent; }
 QFrame[modern="line"] { background: @border; border: 0; max-height: 1px; min-height: 1px; }
 
 QLabel { background: transparent; border: 0; color: @text; }
@@ -175,7 +172,7 @@ QLineEdit, QComboBox, QPlainTextEdit, QTextEdit {
 	selection-background-color: @accent; selection-color: @accentText;
 }
 QLineEdit { padding: 0 12px; min-height: 36px; }
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid @accent; }
+QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid @accent; }
 QLineEdit:disabled, QComboBox:disabled { color: @disabled; }
 QLineEdit[modern="bare"] { background: transparent; border: 0; padding: 0 4px; font-size: 15px; min-height: 44px; }
 QPlainTextEdit, QTextEdit { padding: 10px; }
@@ -189,52 +186,25 @@ QComboBox QAbstractItemView { background: @surface; border: 1px solid @border; b
 	selection-background-color: @hover; selection-color: @text; }
 QComboBox QAbstractItemView::item { min-height: 32px; padding: 0 8px; border-radius: 7px; }
 
-QPushButton { background: @field; color: @text; border: 1px solid @border; border-radius: 10px; padding: 0 16px; min-height: 36px; }
-QPushButton:hover { background: @hover; }
-QPushButton:pressed { background: @border; }
-QPushButton:focus { border: 1px solid @accent; }
-QPushButton:disabled { color: @disabled; }
-QPushButton[modern="primary"] { background: @accent; color: @accentText; border: 1px solid @accent; font-weight: 600; padding: 0 20px; }
-QPushButton[modern="primary"]:hover { background: @accentHover; border-color: @accentHover; }
-QPushButton[modern="primary"]:focus { border: 2px solid @text; }
-QPushButton[modern="primary"]:disabled { background: @field; color: @disabled; border: 1px solid @border; }
-QPushButton[modern="danger"] { color: @danger; }
-QPushButton[modern="ghost"] { background: transparent; border: 1px solid transparent; color: @muted; padding: 0 10px; }
-QPushButton[modern="ghost"]:hover { background: @hover; color: @text; }
-QPushButton[modern="ghost"]:checked { background: @hover; color: @text; }
-QPushButton[modern="ghost"]:focus { border: 1px solid @accent; }
-QPushButton[modern="ghost"]:disabled { color: @disabled; }
-QPushButton[modern="icon"] { background: transparent; border: 1px solid transparent; padding: 0; min-width: 36px; max-width: 36px; }
-QPushButton[modern="icon"]:hover { background: @hover; }
-QPushButton[modern="icon"]:focus { border: 1px solid @accent; }
-QPushButton[modern="chip"] { background: transparent; border: 1px solid @border; border-radius: 17px; min-height: 32px; padding: 0 14px; color: @muted; }
-QPushButton[modern="chip"]:hover { background: @hover; color: @text; }
-QPushButton[modern="chip"]:checked { background: @text; color: @window; border-color: @text; font-weight: 600; }
-QPushButton[modern="chip"]:focus { border: 1px solid @accent; }
-QPushButton[modern="chip"]:disabled { color: @disabled; }
-QPushButton[modern="nav"] { background: transparent; border: 1px solid transparent; border-radius: 10px; min-height: 40px; padding: 0 12px; text-align: left; color: @muted; }
-QPushButton[modern="nav"]:hover { background: @hover; color: @text; }
-QPushButton[modern="nav"]:checked { background: @hover; color: @text; font-weight: 600; }
-QPushButton[modern="nav"]:focus { border: 1px solid @accent; }
-QPushButton[modern="nav"][compact="true"] { padding: 0; text-align: center; }
-QPushButton::menu-indicator { image: url(:/modern/chevron-ui.svg); width: 14px; height: 14px; subcontrol-position: right center; subcontrol-origin: padding; right: 10px; }
-QPushButton[modern="chip"]::menu-indicator { right: 10px; }
+/* Buttons, switches and radio buttons are painted in motion.cpp, this only sets their size */
+QPushButton { border: 1px solid transparent; padding: 0 16px; min-height: 36px; }
+QPushButton[modern="primary"] { font-weight: 600; padding: 0 20px; }
+QPushButton[modern="ghost"] { padding: 0 10px; }
+QPushButton[modern="icon"] { padding: 0; min-width: 36px; max-width: 36px; }
+QPushButton[modern="chip"] { min-height: 32px; padding: 0 14px; }
+QPushButton[modern="nav"] { min-height: 40px; padding: 0; }
+QPushButton::menu-indicator { image: none; width: 0; }
 QPushButton[hasMenu="true"] { padding-right: 30px; }
 
 QCheckBox, QRadioButton { background: transparent; spacing: 10px; min-height: 28px; color: @text; }
-QCheckBox:disabled, QRadioButton:disabled { color: @disabled; }
 QCheckBox::indicator { width: 38px; height: 22px; }
-QCheckBox::indicator:unchecked { image: url(:/modern/toggle-off.svg); }
-QCheckBox::indicator:checked { image: url(:/modern/toggle-on.svg); }
-QCheckBox:focus, QRadioButton:focus { color: @accent; }
-QRadioButton::indicator { width: 8px; height: 8px; border-radius: 10px; border: 6px solid @border; background: @field; }
-QRadioButton::indicator:checked { border: 6px solid @accent; background: @accentText; }
+QRadioButton::indicator { width: 20px; height: 20px; }
 
 QTableView, QTableWidget { background: transparent; border: 0; gridline-color: transparent; color: @text; selection-background-color: @hover; selection-color: @text; }
 QTableView::item { padding: 0 10px; border: 0; border-bottom: 1px solid @border; }
 QTableView::item:selected { background: @hover; color: @text; }
 QTableView[modern="cards"] { selection-background-color: transparent; }
-QTableView[modern="cards"]::item, QTableView[modern="cards"]::item:selected { background: transparent; border: 0; }
+QTableView[modern="cards"]::item, QTableView[modern="cards"]::item:selected { background: transparent; border: 0; padding: 0; }
 QTableView::item:disabled { color: @disabled; }
 QHeaderView { background: transparent; border: 0; }
 QHeaderView::section { background: transparent; color: @muted; border: 0; border-bottom: 1px solid @border; padding: 8px 10px; font-weight: 600; }
@@ -324,7 +294,9 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 		{
 			page->installEventFilter( this ) ;
 			trigger->installEventFilter( this ) ;
-			this->sync() ;
+
+			sheet->setGeometry( page->rect() ) ;
+			sheet->setVisible( !trigger->isHidden() ) ;
 		}
 		bool eventFilter( QObject * o,QEvent * e ) override
 		{
@@ -343,10 +315,12 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 
 			return false ;
 		}
-	private:
-		void sync()
+	protected:
+		virtual void sync()
 		{
 			auto visible = !m_trigger->isHidden() ;
+
+			auto appears = visible && m_sheet->isHidden() ;
 
 			m_sheet->setGeometry( m_page->rect() ) ;
 			m_sheet->setVisible( visible ) ;
@@ -355,10 +329,90 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 
 				m_sheet->raise() ;
 			}
+
+			if( appears ){
+
+				reveal( m_sheet,14 ) ;
+			}
 		}
 		QFrame * m_sheet ;
 		QWidget * m_page ;
 		QWidget * m_trigger ;
+	} ;
+
+	// Darkens the page behind a dialog
+	class Scrim : public QFrame
+	{
+	public:
+		Scrim( QWidget * page ) : QFrame( page )
+		{
+			m_shade = new Ease( this,quick + 20,[ this ](){
+
+				if( m_shade->target() <= 0 && m_shade->value() <= 0 ){
+
+					this->hide() ;
+				}
+
+				this->update() ;
+			} ) ;
+		}
+		void setDialog( QFrame * e )
+		{
+			m_dialog = e ;
+		}
+		void open( bool e )
+		{
+			if( e == m_open ){
+
+				return ;
+			}
+
+			m_open = e ;
+
+			this->setAttribute( Qt::WA_TransparentForMouseEvents,!e ) ;
+
+			m_dialog->setVisible( e ) ;
+
+			if( e ){
+
+				this->show() ;
+				this->raise() ;
+
+				reveal( m_dialog,18 ) ;
+			}
+
+			m_shade->to( e ) ;
+		}
+	protected:
+		void paintEvent( QPaintEvent * ) override
+		{
+			QPainter( this ).fillRect( this->rect(),QColor( 0,0,0,qRound( 150 * m_shade->value() ) ) ) ;
+		}
+	private:
+		QFrame * m_dialog = nullptr ;
+		Ease * m_shade ;
+		bool m_open = false ;
+	} ;
+
+	class DialogSync : public OverlaySync
+	{
+	public:
+		DialogSync( Scrim * scrim,QWidget * page,QWidget * trigger ) :
+			OverlaySync( scrim,page,trigger ),m_scrim( scrim )
+		{
+			scrim->hide() ;
+
+			this->sync() ;
+		}
+	protected:
+		void sync() override
+		{
+			m_sheet->setGeometry( m_page->rect() ) ;
+
+			m_scrim->open( !m_trigger->isHidden() ) ;
+		}
+	private:
+		Scrim * m_scrim ;
 	} ;
 }
 
@@ -410,10 +464,34 @@ void applyTheme( QApplication& app,const QString& name,bool customized,const QSt
 	app.setFont( font ) ;
 
 	app.setStyleSheet( styleSheet( g_tokens ) + toolTip ) ;
+
+	static bool installed = false ;
+
+	if( !installed ){
+
+		installed = true ;
+
+		installMotion( app ) ;
+	}
 }
 
 QPixmap pixmap( const QString& name,const QColor& color,int size )
 {
+	// Rendered large enough for every common display scale
+	auto scale = qApp ? qMax( 1.0,qApp->devicePixelRatio() ) : 1.0 ;
+
+	// Buttons ask for their icon on every frame
+	static QHash< QString,QPixmap > cache ;
+
+	auto key = name + color.name() + QString::number( size ) + "@" + QString::number( scale ) ;
+
+	auto it = cache.constFind( key ) ;
+
+	if( it != cache.constEnd() ){
+
+		return it.value() ;
+	}
+
 	QFile f( ":/modern/" + name + ".svg" ) ;
 
 	if( !f.open( QIODevice::ReadOnly ) ){
@@ -422,9 +500,6 @@ QPixmap pixmap( const QString& name,const QColor& color,int size )
 	}
 
 	auto data = f.readAll().replace( "currentColor",color.name().toUtf8() ) ;
-
-	// Rendered large enough for every common display scale
-	auto scale = qApp ? qMax( 1.0,qApp->devicePixelRatio() ) : 1.0 ;
 
 	QBuffer buffer( &data ) ;
 
@@ -437,6 +512,8 @@ QPixmap pixmap( const QString& name,const QColor& color,int size )
 	auto m = QPixmap::fromImage( reader.read() ) ;
 
 	m.setDevicePixelRatio( scale ) ;
+
+	cache.insert( key,m ) ;
 
 	return m ;
 }
@@ -495,6 +572,8 @@ void setRole( QAbstractButton * w,Role role,const QString& iconName )
 	w->style()->polish( w ) ;
 
 	auto onlyIcon = role == Role::Icon ;
+
+	w->setProperty( "iconName",iconName ) ;
 
 	if( !iconName.isEmpty() ){
 
@@ -626,9 +705,7 @@ QFrame * fullPageOverlay( QWidget * page,QWidget * trigger )
 
 QFrame * overlay( QWidget * page,QWidget * trigger,int width )
 {
-	auto scrim = new QFrame( page ) ;
-
-	scrim->setProperty( "modern","scrim" ) ;
+	auto scrim = new Scrim( page ) ;
 
 	auto outer = new QVBoxLayout( scrim ) ;
 
@@ -646,6 +723,8 @@ QFrame * overlay( QWidget * page,QWidget * trigger,int width )
 	dialog->setMaximumWidth( width ) ;
 	dialog->setSizePolicy( QSizePolicy::Expanding,QSizePolicy::Maximum ) ;
 
+	scrim->setDialog( dialog ) ;
+
 	row->addWidget( dialog,100 ) ;
 	row->addStretch() ;
 
@@ -656,7 +735,7 @@ QFrame * overlay( QWidget * page,QWidget * trigger,int width )
 	trigger->setGeometry( 0,0,0,0 ) ;
 	trigger->setMaximumSize( 0,0 ) ;
 
-	new OverlaySync( scrim,page,trigger ) ;
+	new DialogSync( scrim,page,trigger ) ;
 
 	return dialog ;
 }

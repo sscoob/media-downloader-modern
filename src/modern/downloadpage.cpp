@@ -5,12 +5,15 @@
 
 #include "theme.h"
 #include "widgets.h"
+#include "motion.h"
 
 #include "ui_mainwindow.h"
 
-#include <QProgressBar>
+#include <QDesktopServices>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QTextBlock>
+#include <QUrl>
 
 namespace modern
 {
@@ -21,6 +24,7 @@ namespace
 		QString text ;
 		double percent = -1 ;
 		bool failed = false ;
+		bool cancelled = false ;
 	} ;
 
 	// The log is the only place that knows how a basic download is doing
@@ -51,6 +55,8 @@ namespace
 
 				s.text   = line ;
 				s.failed = line.startsWith( "ERROR" ) || line.startsWith( QObject::tr( "Download Failed" ) ) ;
+
+				s.cancelled = line.startsWith( "Download Cancelled" ) ;
 
 				// Older lines are about something that is already finished
 				auto m = percent.match( line ) ;
@@ -89,7 +95,12 @@ namespace
 			m_table( *ui.bdTableWidgetList ),
 			m_hero( hero )
 		{
-			this->setProperty( "modern","card" ) ;
+			auto update = [ this ](){ this->update() ; } ;
+
+			m_busy = new Ease( this,steady,update ) ;
+			m_pop  = new Ease( this,steady + 120,[ this ](){ this->updateIcon() ; } ) ;
+
+			m_pop->setCurve( QEasingCurve::OutBack ) ;
 
 			auto m = new QVBoxLayout( this ) ;
 
@@ -118,16 +129,30 @@ namespace
 
 				m_showLog = e ;
 				this->sync() ;
+
+				reveal( e ? static_cast< QWidget * >( &m_log ) : m_hero ) ;
+			} ) ;
+
+			m_icon->setFixedSize( 24,24 ) ;
+
+			m_folder = new QPushButton( QObject::tr( "Open folder" ),this ) ;
+
+			setRole( m_folder,Role::Ghost,"folder-open" ) ;
+
+			auto path = ui.lineEditConfigureDownloadPath ;
+
+			QObject::connect( m_folder,&QPushButton::clicked,[ path ](){
+
+				QDesktopServices::openUrl( QUrl::fromLocalFile( path->text() ) ) ;
 			} ) ;
 
 			row->addWidget( m_icon ) ;
 			row->addWidget( m_text,1 ) ;
 			row->addWidget( m_percent ) ;
+			row->addWidget( m_folder ) ;
 			row->addWidget( details ) ;
 
-			m_bar = new QProgressBar( this ) ;
-
-			m_bar->setTextVisible( false ) ;
+			m_bar = new Progress( this ) ;
 
 			m->addLayout( row ) ;
 			m->addWidget( m_bar ) ;
@@ -136,6 +161,7 @@ namespace
 
 			QObject::connect( &m_log,&QPlainTextEdit::textChanged,this,sync ) ;
 
+			new Watch( this,{ QEvent::LanguageChange },sync ) ;
 			new Watch( &m_cancel,{ QEvent::EnabledChange },sync ) ;
 			new Watch( &m_download,{ QEvent::EnabledChange },sync ) ;
 			new Watch( &m_table,{ QEvent::ShowToParent,QEvent::HideToParent },sync ) ;
@@ -143,7 +169,55 @@ namespace
 
 			this->sync() ;
 		}
+	protected:
+		// Only a hint of a card until there is something to tell
+		void paintEvent( QPaintEvent * ) override
+		{
+			const auto& t = tokens() ;
+
+			auto surface = t.surface ;
+			auto border  = t.border ;
+
+			surface.setAlphaF( m_busy->value() ) ;
+			border.setAlphaF( 0.5 + 0.5 * m_busy->value() ) ;
+
+			QPainter p( this ) ;
+
+			p.setRenderHint( QPainter::Antialiasing ) ;
+			p.setPen( border ) ;
+			p.setBrush( surface ) ;
+			p.drawRoundedRect( QRectF( this->rect() ).adjusted( 0.5,0.5,-0.5,-0.5 ),14,14 ) ;
+		}
 	private:
+		void updateIcon()
+		{
+			if( m_state < 0 ){
+
+				return ;
+			}
+
+			const char * names[] = { "download","circle-alert","circle-check","circle-x" } ;
+
+			const QColor colors[] = { tokens().accent,tokens().danger,tokens().success,tokens().muted } ;
+
+			auto scale = devicePixelRatioF() ;
+
+			QPixmap canvas( QSize( 24,24 ) * scale ) ;
+
+			canvas.setDevicePixelRatio( scale ) ;
+			canvas.fill( Qt::transparent ) ;
+
+			QPainter p( &canvas ) ;
+
+			p.setRenderHint( QPainter::SmoothPixmapTransform ) ;
+			p.setOpacity( qBound( 0.0,m_pop->value() * 1.5,1.0 ) ) ;
+			p.translate( 12,12 ) ;
+			p.scale( m_pop->value(),m_pop->value() ) ;
+			p.drawPixmap( QPointF( -10,-10 ),pixmap( names[ m_state ],colors[ m_state ],20 ) ) ;
+			p.end() ;
+
+			m_icon->setPixmap( canvas ) ;
+		}
 		void sync()
 		{
 			auto s         = readLog( m_log ) ;
@@ -165,6 +239,14 @@ namespace
 			// Until something was downloaded the log only has version checks
 			m_full = m_started || busy || s.failed ? s.text : QObject::tr( "Ready" ) ;
 
+			// "[download] 12%": the tag is only useful in the log
+			auto end = m_full.startsWith( '[' ) ? m_full.indexOf( "] " ) : -1 ;
+
+			if( end > 0 && end < 30 && m_full.size() > end + 2 ){
+
+				m_full = m_full.mid( end + 2 ).trimmed() ;
+			}
+
 			auto running = busy && s.percent >= 0 ;
 
 			m_bar->setVisible( busy ) ;
@@ -172,26 +254,25 @@ namespace
 
 			if( running ){
 
-				m_bar->setRange( 0,1000 ) ;
-				m_bar->setValue( qRound( s.percent * 10 ) ) ;
+				m_bar->setValue( s.percent ) ;
 				m_percent->setText( QString::number( s.percent,'f',0 ) + "%" ) ;
 			}else{
-				// 0,0 is a moving bar: working, but no numbers yet
-				m_bar->setRange( 0,busy ? 0 : 1000 ) ;
+				m_bar->setValue( -1 ) ;
 			}
 
-			auto state = busy ? 0 : s.failed ? 1 : 2 ;
+			auto state = busy ? 0 : s.failed ? 1 : s.cancelled ? 3 : 2 ;
 
 			if( state != m_state ){
 
 				m_state = state ;
 
-				const char * names[] = { "download","circle-alert","circle-check" } ;
-
-				const QColor colors[] = { tokens().accent,tokens().danger,tokens().success } ;
-
-				m_icon->setPixmap( pixmap( names[ state ],colors[ state ],20 ) ) ;
+				m_pop->set( 0.4 ) ;
+				m_pop->to( 1 ) ;
 			}
+
+			m_busy->to( busy || s.failed || m_started ) ;
+
+			m_folder->setVisible( m_started && state == 2 && !showTable ) ;
 
 			this->elide() ;
 		}
@@ -208,7 +289,10 @@ namespace
 		QLabel * m_icon ;
 		QLabel * m_text ;
 		QLabel * m_percent ;
-		QProgressBar * m_bar ;
+		QPushButton * m_folder ;
+		Ease * m_busy ;
+		Ease * m_pop ;
+		Progress * m_bar ;
 		QString m_full ;
 		bool m_showLog = false ;
 		bool m_started = false ;
@@ -280,12 +364,12 @@ void buildDownloadPage( Ui::MainWindow& ui )
 	h->addStretch() ;
 
 	styleTable( ui.bdTableWidgetList,44 ) ;
+	installPlainRows( ui.bdTableWidgetList ) ;
 
 	m->addWidget( heading( QObject::tr( "What do you want to download?" ),page ) ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
-	m->addWidget( advanced ) ;
 	m->addWidget( new StatusCard( page,ui,hero ) ) ;
 	m->addWidget( ui.bdTableWidgetList,1 ) ;
 	m->addWidget( ui.plainTextEditLogger,1 ) ;

@@ -5,13 +5,20 @@
 
 #include "theme.h"
 #include "widgets.h"
+#include "motion.h"
 
 #include "ui_mainwindow.h"
 
 #include <QButtonGroup>
+#include <QDropEvent>
 #include <QEvent>
+#include <QMimeData>
+#include <QPainter>
 #include <QTabBar>
 #include <QTimer>
+#include <QUrl>
+
+#include <memory>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -66,6 +73,14 @@ namespace
 
 			m_brand = new QLabel( "Media Downloader",this ) ;
 			m_brand->setProperty( "modern","brand" ) ;
+			m_brand->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Preferred ) ;
+
+			m_marker = new Ease( this,steady + 30,[ this ](){ this->update() ; } ) ;
+
+			m_width = new Ease( this,steady,[ this ](){
+
+				this->setFixedWidth( qRound( m_width->value() ) ) ;
+			} ) ;
 
 			brand->addWidget( logo ) ;
 			brand->addWidget( m_brand,1 ) ;
@@ -85,6 +100,8 @@ namespace
 				b->setCheckable( true ) ;
 				b->setCursor( Qt::PointingHandCursor ) ;
 				b->setIconSize( { 20,20 } ) ;
+				b->setProperty( "iconName",pages[ i ].icon ) ;
+				b->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Fixed ) ;
 				b->setFocusPolicy( Qt::TabFocus ) ;
 				b->setShortcut( QKeySequence( Qt::CTRL | static_cast< Qt::Key >( Qt::Key_1 + i ) ) ) ;
 
@@ -93,9 +110,13 @@ namespace
 
 				layout->addWidget( b ) ;
 
-				QObject::connect( b,&QPushButton::clicked,[ this,i ](){
+				// Not clicked(): screen readers toggle without clicking
+				QObject::connect( b,&QPushButton::toggled,[ this,i ]( bool on ){
 
-					m_tabs->setCurrentIndex( i ) ;
+					if( on ){
+
+						m_tabs->setCurrentIndex( i ) ;
+					}
 				} ) ;
 			}
 
@@ -108,10 +129,92 @@ namespace
 
 			this->setCurrent( m_tabs->currentIndex() ) ;
 			this->updateWidth() ;
+			this->retranslate() ;
 		}
 		void retranslate()
 		{
-			this->updateWidth( true ) ;
+			for( int i = 0 ; i < pageCount ; i++ ){
+
+				auto b = m_buttons[ i ] ;
+
+				b->setText( this->name( i ) ) ;
+
+				// QAbstractButton::setText drops the shortcut
+				b->setShortcut( QKeySequence( Qt::CTRL | static_cast< Qt::Key >( Qt::Key_1 + i ) ) ) ;
+
+				b->setToolTip( this->name( i ) + "  (Ctrl+" + QString::number( i + 1 ) + ")" ) ;
+				b->setAccessibleName( this->name( i ) ) ;
+			}
+		}
+		// An orange dot while the page has downloads running
+		void watchDownloads( int page,QTableWidget * table )
+		{
+			auto b = m_buttons[ page ] ;
+
+			auto dot = std::make_shared< Ease * >() ;
+
+			*dot = new Ease( b,steady,[ b,dot ](){
+
+				b->setProperty( "badge",( *dot )->value() ) ;
+				b->update() ;
+			} ) ;
+
+			auto sync = [ table,dot ](){
+
+				auto running = false ;
+
+				for( int i = 0 ; i < table->rowCount() && !running ; i++ ){
+
+					auto item = table->item( i,1 ) ;
+
+					running = item && item->data( StateRole ).toString() == "Running" ;
+				}
+
+				( *dot )->to( running ) ;
+			} ;
+
+			// Progress reports change the same cells many times a second
+			auto timer = new QTimer( b ) ;
+
+			timer->setSingleShot( true ) ;
+			timer->setInterval( 150 ) ;
+
+			QObject::connect( timer,&QTimer::timeout,b,sync ) ;
+
+			auto later = [ timer ](){ if( !timer->isActive() ){ timer->start() ; } } ;
+
+			QObject::connect( table->model(),&QAbstractItemModel::dataChanged,b,later ) ;
+			QObject::connect( table->model(),&QAbstractItemModel::rowsRemoved,b,later ) ;
+			QObject::connect( table->model(),&QAbstractItemModel::modelReset,b,later ) ;
+		}
+	protected:
+		void paintEvent( QPaintEvent * e ) override
+		{
+			QFrame::paintEvent( e ) ;
+
+			const auto& t = tokens() ;
+
+			// The marker glides between the buttons, also over the empty space between them
+			auto from = qBound( 0,static_cast< int >( m_marker->value() ),pageCount - 1 ) ;
+			auto to   = qMin( from + 1,pageCount - 1 ) ;
+			auto part = m_marker->value() - from ;
+
+			QRectF a( m_buttons[ from ]->geometry() ) ;
+			QRectF b( m_buttons[ to ]->geometry() ) ;
+
+			QRectF r( a.left(),a.top() + ( b.top() - a.top() ) * part,a.width(),a.height() ) ;
+
+			QPainter p( this ) ;
+
+			p.setRenderHint( QPainter::Antialiasing ) ;
+			p.setPen( Qt::NoPen ) ;
+			p.setBrush( t.hover ) ;
+			p.drawRoundedRect( r,10,10 ) ;
+
+			auto rtl = this->layoutDirection() == Qt::RightToLeft ;
+
+			p.setBrush( t.accent ) ;
+			p.drawRoundedRect( QRectF( rtl ? r.right() - 3 : r.left(),r.center().y() - 9,3,18 ),1.5,1.5 ) ;
 		}
 	private:
 		QString name( int i ) const
@@ -122,46 +225,30 @@ namespace
 		}
 		void setCurrent( int current )
 		{
-			for( int i = 0 ; i < pageCount ; i++ ){
-
-				auto on = i == current ;
-
-				m_buttons[ i ]->setChecked( on ) ;
-				m_buttons[ i ]->setIcon( icon( pages[ i ].icon,on ? tokens().accent : tokens().muted ) ) ;
-			}
-		}
-		void updateWidth( bool force = false )
-		{
-			auto compact = m_window->width() < compactBelow ;
-
-			if( !force && m_ready && compact == m_compact ){
+			if( current < 0 || current >= pageCount ){
 
 				return ;
 			}
 
-			m_ready   = true ;
-			m_compact = compact ;
+			m_buttons[ current ]->setChecked( true ) ;
 
-			this->setFixedWidth( compact ? compactWidth : expandedWidth ) ;
+			if( this->isVisible() ){
 
-			m_brand->setVisible( !compact ) ;
+				m_marker->to( current ) ;
+			}else{
+				m_marker->set( current ) ;
+			}
+		}
+		void updateWidth()
+		{
+			auto compact = m_window->width() < compactBelow ;
+			auto width   = compact ? compactWidth : expandedWidth ;
 
-			for( int i = 0 ; i < pageCount ; i++ ){
+			if( this->isVisible() ){
 
-				auto b = m_buttons[ i ] ;
-
-				auto shortcut = b->shortcut() ;
-
-				b->setText( compact ? QString() : "  " + this->name( i ) ) ;
-
-				// QAbstractButton::setText drops the shortcut
-				b->setShortcut( shortcut.isEmpty() ? QKeySequence( Qt::CTRL | static_cast< Qt::Key >( Qt::Key_1 + i ) ) : shortcut ) ;
-
-				b->setToolTip( this->name( i ) + "  (Ctrl+" + QString::number( i + 1 ) + ")" ) ;
-				b->setAccessibleName( this->name( i ) ) ;
-				b->setProperty( "compact",compact ) ;
-				b->style()->unpolish( b ) ;
-				b->style()->polish( b ) ;
+				m_width->to( width ) ;
+			}else{
+				m_width->set( width ) ;
 			}
 		}
 		QWidget * m_window ;
@@ -169,11 +256,75 @@ namespace
 		QButtonGroup * m_group ;
 		QLabel * m_brand ;
 		QPushButton * m_buttons[ pageCount ] ;
-		bool m_compact = false ;
-		bool m_ready = false ;
+		Ease * m_marker ;
+		Ease * m_width ;
 	} ;
 
 	QPointer< Sidebar > g_sidebar ;
+
+	// A link dropped anywhere on the window lands in the link box of the current page
+	class Drop : public QObject
+	{
+	public:
+		Drop( QWidget * window,Ui::MainWindow& ui ) : QObject( window ),m_ui( ui )
+		{
+			window->setAcceptDrops( true ) ;
+			window->installEventFilter( this ) ;
+		}
+		bool eventFilter( QObject *,QEvent * e ) override
+		{
+			if( e->type() == QEvent::DragEnter || e->type() == QEvent::Drop ){
+
+				auto d    = static_cast< QDropEvent * >( e ) ;
+				auto link = this->link( *d->mimeData() ) ;
+
+				if( link.isEmpty() || !this->edit()->isEnabled() ){
+
+					return false ;
+				}
+
+				d->setDropAction( Qt::CopyAction ) ;
+				d->accept() ;
+
+				if( e->type() == QEvent::Drop ){
+
+					this->dropped( link ) ;
+				}
+
+				return true ;
+			}
+
+			return false ;
+		}
+	private:
+		QString link( const QMimeData& m ) const
+		{
+			auto text = m.hasUrls() && !m.urls().isEmpty() ? m.urls().first().toString() : m.text().trimmed() ;
+
+			QUrl url( text,QUrl::StrictMode ) ;
+
+			auto web = url.scheme() == "http" || url.scheme() == "https" ;
+
+			return web && url.isValid() && !url.host().isEmpty() ? text : QString() ;
+		}
+		QLineEdit * edit() const
+		{
+			auto page = m_ui.tabWidget->currentIndex() ;
+
+			return page == 1 ? m_ui.lineEditBDUrl : page == 2 ? m_ui.lineEditPLUrl : m_ui.lineEditURL ;
+		}
+		void dropped( const QString& link )
+		{
+			if( m_ui.tabWidget->currentIndex() > 2 ){
+
+				m_ui.tabWidget->setCurrentIndex( 0 ) ;
+			}
+
+			this->edit()->setText( link ) ;
+			this->edit()->setFocus() ;
+		}
+		Ui::MainWindow& m_ui ;
+	} ;
 
 #ifdef Q_OS_WIN
 	void paintTitleBar( QWidget * window )
@@ -229,6 +380,41 @@ void buildShell( QWidget * window,Ui::MainWindow& ui )
 
 	layout->addWidget( g_sidebar ) ;
 	layout->addWidget( ui.tabWidget,1 ) ;
+
+	g_sidebar->watchDownloads( 1,ui.tableWidgetBD ) ;
+	g_sidebar->watchDownloads( 2,ui.tableWidgetPl ) ;
+
+	new Drop( window,ui ) ;
+
+	revealPages( ui.tabWidget ) ;
+	revealPages( ui.tabWidgetConfigure ) ;
+
+	// Styles the other pages while nothing else happens: the first visit is as smooth as the next ones
+	QTimer::singleShot( 600,window,[ &ui ](){
+
+		for( int i = 0 ; i < ui.tabWidget->count() ; i++ ){
+
+			auto page = ui.tabWidget->widget( i ) ;
+
+			QTimer::singleShot( 60 * i,page,[ page ](){
+
+				page->ensurePolished() ;
+
+				const auto all = page->findChildren< QWidget * >() ;
+
+				for( auto it : all ){
+
+					it->ensurePolished() ;
+				}
+			} ) ;
+		}
+	} ) ;
+
+	// The first page after the window opens
+	new Watch( window,{ QEvent::Show },[ &ui ](){
+
+		reveal( ui.tabWidget->currentWidget(),14,steady + 80 ) ;
+	} ) ;
 
 	paintTitleBar( window ) ;
 }

@@ -15,7 +15,7 @@ set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set( PGR_VERSION "6.0.0" )
+set( PGR_VERSION "6.1.0" )
 set( COPYRIGHT_YEARS "2021-2026" )
 
 INCLUDE(GNUInstallDirs)
@@ -101,7 +101,9 @@ set(SRC
     src/engines.cpp
     src/tableWidget.cpp
     src/library.cpp
+    src/modern/translate.cpp
     src/modern/theme.cpp
+    src/modern/motion.cpp
     src/modern/widgets.cpp
     src/modern/shell.cpp
     src/modern/downloadpage.cpp

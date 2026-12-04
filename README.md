@@ -7,8 +7,16 @@ Paste a link, choose what to save, and download it. This fork by **sscoob** give
 ## Get it for Windows
 
 1. Open the [latest release](https://github.com/sscoob/media-downloader-modern/releases/latest).
-2. Download **MediaDownloaderModern-6.0.0.setup.exe** and run it. Choose the current-user install to install without administrator access.
-3. For a portable copy, extract **MediaDownloaderQt6-6.0.0.zip** and open **media-downloader.exe** inside the extracted folder. Keep the included `local` folder beside it.
+2. Download **MediaDownloaderModern-x.y.z.setup.exe** and run it. Choose the current-user install to install without administrator access.
+3. For a portable copy, extract **MediaDownloaderQt6-x.y.z.zip** and open **media-downloader.exe** inside the extracted folder. Keep the included `local` folder beside it.
+
+Or paste this into PowerShell. It downloads the newest installer, checks its SHA-256 sum and starts it:
+
+```powershell
+irm https://raw.githubusercontent.com/sscoob/media-downloader-modern/main/scripts/install.ps1 | iex
+```
+
+The installer is not code signed, so Windows may ask before it runs. Releases after 6.0.0 carry a GitHub build attestation that proves they were built from this source: `gh attestation verify <file> --repo sscoob/media-downloader-modern`.
 
 The installer can sit alongside the original app. Installed copies share preferences, presets and extensions with the original app, but keep their own unfinished download list. Modern checks its own GitHub releases for app updates.
 
@@ -19,6 +27,9 @@ The installer can sit alongside the original app. Installed copies share prefere
 - Download lists are cards with a thumbnail, a progress bar and a clear result. Failed downloads say why.
 - The log is tucked behind **Details**, engine and option fields behind **Advanced**.
 - Light, dark and system themes. Your own theme files still work.
+- Smooth, short animations everywhere. One switch in Settings turns them off.
+- Drop a link on the window. Open the folder with one click when a download is done.
+- The new labels are translated to every language of the app.
 - A resizable window that also fits small screens.
 
 | | |
@@ -27,7 +38,14 @@ The installer can sit alongside the original app. Installed copies share prefere
 | ![Library](docs/screenshots/library-dark.png) | ![Settings](docs/screenshots/settings-dark.png) |
 | ![Light mode](docs/screenshots/download-light.png) | |
 
-New labels are in English only. Labels that come from the original app keep their translations.
+## Bugs fixed on top of the original
+
+- Closing the window with the tray icon enabled quit the app.
+- Deleting a folder in Library followed junctions and deleted files outside of it.
+- Canceling a delete went on with the next file, and a delete prompt could act on another row.
+- Sizes above 2 GiB, the order of formats, progress numbers and some file names were wrong.
+
+Each fix is also a small branch on top of the original code (`fix/...`).
 
 ## Build on Windows
 

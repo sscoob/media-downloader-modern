@@ -35,5 +35,22 @@
 		<file alias="trash-2.svg">icons/trash-2.svg</file>
 		<file alias="video-off.svg">icons/video-off.svg</file>
 		<file alias="x.svg">icons/x.svg</file>
+		<file>i18n/ar.json</file>
+		<file>i18n/bg_BG.json</file>
+		<file>i18n/de_DE.json</file>
+		<file>i18n/el_GR.json</file>
+		<file>i18n/es_ES.json</file>
+		<file>i18n/fr_FR.json</file>
+		<file>i18n/it_IT.json</file>
+		<file>i18n/ja_JP.json</file>
+		<file>i18n/ko_KR.json</file>
+		<file>i18n/nl_NL.json</file>
+		<file>i18n/pl_PL.json</file>
+		<file>i18n/pt_BR.json</file>
+		<file>i18n/ru_RU.json</file>
+		<file>i18n/sv_SE.json</file>
+		<file>i18n/tr_TR.json</file>
+		<file>i18n/uk_UA.json</file>
+		<file>i18n/zh_CN.json</file>
 	</qresource>
 </RCC>

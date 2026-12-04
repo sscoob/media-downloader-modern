@@ -5,9 +5,13 @@
 
 #include "theme.h"
 #include "widgets.h"
+#include "motion.h"
 
 #include <QAbstractItemModel>
+#include <QPainter>
 #include <QStyle>
+
+#include <memory>
 
 namespace modern
 {
@@ -29,11 +33,57 @@ void hideWhenDisabled( QPushButton * w )
 	sync() ;
 }
 
+namespace
+{
+	// The border glows up while the link box has the focus
+	class Field : public QFrame
+	{
+	public:
+		Field( QWidget * parent ) : QFrame( parent )
+		{
+			m_focus = new Ease( this,steady,[ this ](){ this->update() ; } ) ;
+			m_hover = new Ease( this,quick,[ this ](){ this->update() ; } ) ;
+		}
+		void setFocused( bool e )
+		{
+			m_focus->to( e ) ;
+		}
+	protected:
+		void paintEvent( QPaintEvent * ) override
+		{
+			const auto& t = tokens() ;
+
+			auto border = blend( blend( t.border,t.muted,0.45 * m_hover->value() ),t.accent,m_focus->value() ) ;
+
+			QPainter p( this ) ;
+
+			p.setRenderHint( QPainter::Antialiasing ) ;
+
+			auto width = 1 + 0.5 * m_focus->value() ;
+			auto half  = width / 2 ;
+
+			p.setPen( QPen( border,width ) ) ;
+			p.setBrush( t.field ) ;
+			p.drawRoundedRect( QRectF( this->rect() ).adjusted( half,half,-half,-half ),14,14 ) ;
+		}
+		bool event( QEvent * e ) override
+		{
+			if( e->type() == QEvent::Enter || e->type() == QEvent::Leave ){
+
+				m_hover->to( e->type() == QEvent::Enter ) ;
+			}
+
+			return QFrame::event( e ) ;
+		}
+	private:
+		Ease * m_focus ;
+		Ease * m_hover ;
+	} ;
+}
+
 QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,const QList< QWidget * >& trailing )
 {
-	auto field = new QFrame( parent ) ;
-
-	field->setProperty( "modern","field" ) ;
+	auto field = new Field( parent ) ;
 
 	auto m = new QHBoxLayout( field ) ;
 
@@ -56,12 +106,7 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 		m->addWidget( it ) ;
 	}
 
-	auto focus = [ field,url ](){
-
-		field->setProperty( "focus",url->hasFocus() ) ;
-		field->style()->unpolish( field ) ;
-		field->style()->polish( field ) ;
-	} ;
+	auto focus = [ field,url ](){ field->setFocused( url->hasFocus() ) ; } ;
 
 	new Watch( url,{ QEvent::FocusIn,QEvent::FocusOut },focus ) ;
 
@@ -93,11 +138,25 @@ namespace
 
 QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPushButton * menu,QWidget * advanced )
 {
-	auto bar = new QWidget( parent ) ;
+	auto area = new QWidget( parent ) ;
+	auto both = new QVBoxLayout( area ) ;
+
+	both->setContentsMargins( 0,0,0,0 ) ;
+	both->setSpacing( 0 ) ;
+
+	auto bar = new QWidget( area ) ;
 	auto m   = new QHBoxLayout( bar ) ;
 
 	m->setContentsMargins( 0,0,0,0 ) ;
 	m->setSpacing( 8 ) ;
+
+	bar->setSizePolicy( QSizePolicy::Preferred,QSizePolicy::Fixed ) ;
+
+	auto drawer = new Collapsible( advanced,14,area ) ;
+
+	both->addWidget( bar ) ;
+	both->addWidget( drawer ) ;
+	both->addStretch() ;
 
 	QList< Chip > chips ;
 
@@ -121,7 +180,11 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	add( "720p",QObject::tr( "HD video, smaller file" ),QString( video ).arg( 720 ),"format_note*=720p" ) ;
 	add( "MP3",QObject::tr( "Audio only" ),mp3,"--audio-format mp3" ) ;
 
-	auto sync = [ chips,options,engine ](){
+	auto busy = std::make_shared< bool >( false ) ;
+
+	auto sync = [ chips,options,engine,busy ](){
+
+		*busy = true ;
 
 		auto text  = options->text().trimmed() ;
 		auto ytDlp = engine->currentText().contains( "yt-dlp" ) ;
@@ -132,15 +195,21 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 			it.button->setVisible( ytDlp || it.options.isEmpty() ) ;
 			it.button->setEnabled( options->isEnabled() ) ;
 		}
+
+		*busy = false ;
 	} ;
 
 	for( const auto& it : chips ){
 
-		QObject::connect( it.button,&QPushButton::clicked,bar,[ it,options,sync ](){
+		// Not clicked(): screen readers toggle without clicking
+		QObject::connect( it.button,&QPushButton::toggled,bar,[ it,options,sync,busy ](){
 
-			options->setText( it.options ) ;
+			if( !*busy ){
 
-			sync() ;
+				options->setText( it.options ) ;
+
+				sync() ;
+			}
 		} ) ;
 	}
 
@@ -164,23 +233,19 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 	toggle->setCheckable( true ) ;
 
-	advanced->hide() ;
-
-	QObject::connect( toggle,&QPushButton::toggled,advanced,&QWidget::setVisible ) ;
+	QObject::connect( toggle,&QPushButton::toggled,drawer,&Collapsible::setOpen ) ;
 
 	// The "hide controls" actions also hide the engine box
-	new Watch( engine,{ QEvent::ShowToParent,QEvent::HideToParent },[ bar,engine,advanced,toggle ](){
+	new Watch( engine,{ QEvent::ShowToParent,QEvent::HideToParent },[ area,engine ](){
 
-		bar->setVisible( !engine->isHidden() ) ;
-
-		advanced->setVisible( !engine->isHidden() && toggle->isChecked() ) ;
+		area->setVisible( !engine->isHidden() ) ;
 	} ) ;
 
 	m->addWidget( toggle ) ;
 
 	sync() ;
 
-	return bar ;
+	return area ;
 }
 
 QWidget * formRow( QWidget * parent,QWidget * label,const QList< QWidget * >& widgets )
@@ -260,8 +325,18 @@ namespace
 	private:
 		void sync()
 		{
+			auto empty = m_table->rowCount() == 0 ;
+
 			this->setGeometry( m_table->viewport()->rect() ) ;
-			this->setVisible( m_table->rowCount() == 0 ) ;
+
+			if( empty && this->isHidden() ){
+
+				this->show() ;
+
+				reveal( this ) ;
+			}else{
+				this->setVisible( empty ) ;
+			}
 		}
 		QTableWidget * m_table ;
 	} ;

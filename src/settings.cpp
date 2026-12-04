@@ -740,6 +740,16 @@ QString settings::downloadFolder( Logger& logger )
 	return this->downloadFolderImp( logger ) ;
 }
 
+bool settings::smoothAnimations()
+{
+	return this->getOption( "SmoothAnimations",true ) ;
+}
+
+void settings::setSmoothAnimations( bool e )
+{
+	m_settings.setValue( "SmoothAnimations",e ) ;
+}
+
 bool settings::showTrayIcon()
 {
 	return this->getOption( "ShowTrayIcon",false ) ;

@@ -5,12 +5,16 @@
 
 #include "theme.h"
 #include "widgets.h"
+#include "motion.h"
 
 #include "ui_mainwindow.h"
 
+#include <QCheckBox>
 #include <QListWidget>
+#include <QPainter>
 #include <QScrollArea>
 #include <QTabBar>
+#include <QTimer>
 
 namespace {
 // Reads the real tab title so that a language change shows up on its own.
@@ -28,19 +32,58 @@ public:
 private:
     static QString plain(const QString &e)
     {
-        static const char *names[][2] = { { "General Options", "General" },
-                                          { "Engine's Options", "Engines" },
-                                          { "Preset Options", "Presets" },
-                                          { "Url Manager", "Link rules" },
-                                          { "Proxy Settings", "Proxy" },
-                                          { "UI Scale", "Size" } };
-        for (const auto &it : names)
-            if (e == it[0])
-                return it[1];
+        if (e == "General Options")
+            return QObject::tr("General");
+        if (e == "Engine's Options")
+            return QObject::tr("Engines");
+        if (e == "Preset Options")
+            return QObject::tr("Presets");
+        if (e == "Extensions")
+            return QObject::tr("Extensions");
+        if (e == "Url Manager")
+            return QObject::tr("Link rules");
+        if (e == "Proxy Settings")
+            return QObject::tr("Proxy");
+        if (e == "UI Scale")
+            return QObject::tr("Size");
         return e;
     }
     QTabWidget *tabs;
     int index;
+};
+
+// The background of the current section glides to the next one.
+class SectionList final : public QListWidget
+{
+public:
+    explicit SectionList(QWidget *parent) : QListWidget(parent)
+    {
+        marker = new modern::Ease(this, modern::steady, [this]() { viewport()->update(); });
+        QObject::connect(this, &QListWidget::currentRowChanged, this, [this](int row) {
+            const auto y = visualItemRect(item(row)).top() + verticalOffset();
+            if (isVisible())
+                marker->to(y);
+            else
+                marker->set(y);
+        });
+    }
+protected:
+    void paintEvent(QPaintEvent *e) override
+    {
+        if (auto *i = currentItem()) {
+            const auto r = visualItemRect(i);
+            if (!marker->running()) // rows move when the language or the size changes
+                marker->set(r.top() + verticalOffset(), false);
+            QPainter p(viewport());
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(modern::tokens().hover);
+            p.drawRoundedRect(QRectF(0, marker->value() - verticalOffset(), viewport()->width(), r.height()), 10, 10);
+        }
+        QListWidget::paintEvent(e);
+    }
+private:
+    modern::Ease *marker;
 };
 
 QVBoxLayout *scrollPage(QWidget *page)
@@ -110,6 +153,12 @@ void buttons(QVBoxLayout *box, QList<QWidget *> widgets)
 void table(QVBoxLayout *box, QTableWidget *widget)
 {
     modern::styleTable(widget, 40);
+    modern::installPlainRows(widget);
+    // Rows measured before the columns had their width cut their text
+    auto *later = new QTimer(widget);
+    later->setSingleShot(true);
+    QObject::connect(later, &QTimer::timeout, widget, &QTableView::resizeRowsToContents);
+    new modern::Watch(widget, {QEvent::Show, QEvent::Resize}, [later]() { later->start(0); });
     widget->setMinimumHeight(220);
     box->addWidget(widget, 1);
 }
@@ -137,15 +186,17 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     auto *body = new QHBoxLayout;
     body->setSpacing(20);
     auto *tabs = u.tabWidgetConfigure;
-    auto *nav = new QListWidget(u.tabConfigure);
+    auto *nav = new SectionList(u.tabConfigure);
     nav->setStyleSheet(QStringLiteral(
         "QListWidget { background: transparent; border: 0; }"
-        "QListWidget::item { padding: 10px 12px; border-radius: 10px; color: %3; }"
-        "QListWidget::item:hover { color: %2; }"
-        "QListWidget::item:selected { background: %1; color: %2; }")
-        .arg(t.hover.name(), t.text.name(), t.muted.name()));
-    nav->setFixedWidth(140);
+        "QListWidget::item { padding: 10px 12px; border-radius: 10px; color: %2; }"
+        "QListWidget::item:hover { color: %1; }"
+        "QListWidget::item:selected { background: transparent; color: %1; }")
+        .arg(t.text.name(), t.muted.name()));
+    nav->setFixedWidth(164);
+    nav->setTextElideMode(Qt::ElideNone);
     nav->setWordWrap(true);
+    nav->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     nav->setFrameShape(QFrame::NoFrame);
     nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     nav->setAccessibleName(QObject::tr("Settings sections"));
@@ -194,6 +245,10 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     relabel(u.cbShowTrayIcon, "Show Tray Icon", QObject::tr("Keep running in the system tray"));
     setting(box, u.labelConfigureTheme, QObject::tr("Restart the app to see it"), {u.comboBoxConfigureDarkTheme, u.pbOpenThemeFolder});
     setting(box, u.labelConfigureLanguage, QString(), {u.cbConfigureLanguage});
+    auto *smooth = new QCheckBox(QObject::tr("Smooth animations"), box->parentWidget());
+    smooth->setChecked(motionEnabled());
+    QObject::connect(smooth, &QCheckBox::toggled, [](bool e) { toggleMotion(e); });
+    box->addWidget(smooth);
     box->addWidget(u.cbShowTrayIcon);
 
     box = group(general, QObject::tr("Notifications"));

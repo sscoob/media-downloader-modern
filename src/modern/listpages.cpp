@@ -104,7 +104,6 @@ void buildBatchPage( Ui::MainWindow& ui )
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
-	m->addWidget( advanced ) ;
 	m->addWidget( ui.tableWidgetBD,1 ) ;
 
 	// Full page view with formats, subtitles, comments or the history of a list entry
@@ -119,6 +118,7 @@ void buildBatchPage( Ui::MainWindow& ui )
 	setRole( ui.pbCancelBatchDownloder,Role::Secondary ) ;
 
 	styleTable( ui.TableWidgetBatchDownloaderList,44 ) ;
+	installPlainRows( ui.TableWidgetBatchDownloaderList ) ;
 
 	frame->addWidget( ui.TableWidgetBatchDownloaderList,1 ) ;
 	frame->addLayout( buttonRow( { ui.pbCancelBatchDownloder,ui.pbBatchDownloaderSet } ) ) ;
@@ -221,7 +221,6 @@ void buildPlaylistPage( Ui::MainWindow& ui )
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
-	m->addWidget( advanced ) ;
 	m->addWidget( ui.tableWidgetPl,1 ) ;
 
 	// Saved playlists (subscriptions)
@@ -238,6 +237,7 @@ void buildPlaylistPage( Ui::MainWindow& ui )
 	setRole( ui.pbPlSubscriptionDone,Role::Secondary ) ;
 
 	styleTable( ui.tableWidgetPlDownloaderSubscription,44 ) ;
+	installPlainRows( ui.tableWidgetPlDownloaderSubscription ) ;
 
 	s->addWidget( heading( QObject::tr( "Saved playlists" ),parent ) ) ;
 	s->addWidget( ui.tableWidgetPlDownloaderSubscription,1 ) ;

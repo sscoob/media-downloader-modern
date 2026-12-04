@@ -18,6 +18,7 @@
  */
 
 #include "translator.h"
+#include "modern/translate.h"
 #include "settings.h"
 #include "locale_path.h"
 #include "context.hpp"
@@ -86,6 +87,9 @@ void translator::setLanguage( const QString& e )
 		return m_translator ;
 	}() ) ;
 
+	m_modernTranslator = modern::translatorFor( e ) ;
+	m_qapp.installTranslator( m_modernTranslator ) ;
+
 	for( const auto& it : m_actions ){
 
 		it.first->setText( QObject::tr( it.second.UINameUnTranslated ) ) ;
@@ -104,6 +108,7 @@ void translator::setDefaultLanguage()
 
 translator::~translator()
 {
+	this->clear() ;
 }
 
 const QString& translator::UIName( const QString& internalName )
@@ -192,6 +197,12 @@ QMenu * translator::addMenu( QMenu * m,translator::entry e,bool permanentEntry )
 
 void translator::clear()
 {
+	if( m_modernTranslator ){
+		m_qapp.removeTranslator( m_modernTranslator ) ;
+		delete m_modernTranslator ;
+		m_modernTranslator = nullptr ;
+	}
+
 	if( m_translator ){
 
 		QCoreApplication::removeTranslator( m_translator ) ;

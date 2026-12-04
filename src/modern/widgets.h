@@ -66,6 +66,9 @@ namespace modern
 
 	// Card style rows for the batch and playlist tables
 	void installRowDelegate( QTableWidget * ) ;
+
+	// One line rows for every other table. "leading" lines up the second column instead of centering it.
+	void installPlainRows( QTableWidget *,bool leading = false ) ;
 }
 
 #endif

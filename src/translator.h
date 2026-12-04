@@ -65,6 +65,7 @@ private:
 	void clear() ;
 	QApplication& m_qapp ;
 	QTranslator * m_translator = nullptr ;
+	QTranslator * m_modernTranslator = nullptr ;
 	Context * m_ctx = nullptr ;
 	std::vector< entry > m_languages ;
 	std::vector< std::pair< QAction *,entry > > m_actions ;

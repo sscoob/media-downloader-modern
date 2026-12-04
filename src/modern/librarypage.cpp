@@ -8,23 +8,6 @@
 #include "ui_mainwindow.h"
 
 #include <QHeaderView>
-#include <QStyledItemDelegate>
-
-namespace {
-// File names read better lined up than centered.
-class LeadingDelegate final : public QStyledItemDelegate
-{
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-protected:
-    void initStyleOption(QStyleOptionViewItem *o, const QModelIndex &index) const override
-    {
-        QStyledItemDelegate::initStyleOption(o, index);
-        o->displayAlignment = Qt::AlignLeading | Qt::AlignVCenter;
-        o->textElideMode = Qt::ElideMiddle;
-    }
-};
-}
 
 void modern::buildLibraryPage(Ui::MainWindow &u)
 {
@@ -53,7 +36,7 @@ void modern::buildLibraryPage(Ui::MainWindow &u)
 
     auto *table = u.tableWidgetLibrary;
     styleTable(table, 52);
-    table->setItemDelegateForColumn(1, new LeadingDelegate(table));
+    installPlainRows(table, true);
     table->horizontalHeader()->setTextElideMode(Qt::ElideLeft);
     if (auto *path = table->horizontalHeaderItem(1))
         path->setTextAlignment(Qt::AlignLeading | Qt::AlignVCenter);

@@ -245,6 +245,7 @@ public:
 	bool monitorClipboardUrl( settings::tabName ) ;
 	bool enabledHighDpiScaling() ;
 	bool showTrayIcon() ;
+	bool smoothAnimations() ;
 	bool autoDownload() ;
 	bool downloadOptionsAsLast() ;
 	bool autoDownloadWhenAddedInBatchDownloader() ;
@@ -310,6 +311,7 @@ public:
 	void setAutoSavePlaylistOnExit( bool ) ;
 	void addOptionsHistory( const QString& engineName,const QString&,settings::tabName ) ;
 	void setshowTrayIcon( bool ) ;
+	void setSmoothAnimations( bool ) ;
 	void setTheme( QApplication&,const QString& ) ;
 	void setUseSystemProvidedVersionIfAvailable( bool ) ;
 	void setMaxConcurrentDownloads( int ) ;

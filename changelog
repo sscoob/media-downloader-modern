@@ -1,4 +1,17 @@
 
+Media Downloader Modern 6.1.0
+ - Smooth animations for pages, buttons, switches, dialogs, lists, progress and scrolling.
+   They can be turned off in Settings.
+ - The new interface is translated to all 17 languages of the app and switches live.
+ - New app icon, rounder lists, an "Open folder" button after a download, a dot on the
+   sidebar while downloads are running, and links can be dropped on the window.
+ - Closing the window with the tray icon enabled keeps the app running.
+ - Starting the app again shows the window that hides in the tray.
+ - Deleting a folder in Library never follows links to other folders.
+ - Scrolling over a drop down list no longer changes it.
+ - Fixes for canceling deletes, sizes above 2 GiB, sorting of formats, progress numbers,
+   notifications without a tray icon and file names from wget.
+
 Media Downloader Modern 6.0.0
  - New Qt frontend with light and dark themes, grouped settings and a file library toolbar.
  - Windows packages and self-updates are separate from Media Downloader 5.6.8.
