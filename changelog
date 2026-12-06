@@ -1,4 +1,15 @@
 
+Media Downloader Modern 6.1.1
+ - Keep Settings within the window at compact sizes and improve header layout.
+ - Fix the Advanced drawer and popup transitions when animations are turned off.
+ - Open the saved download folder from the completion card and recognize failures
+   in translated builds.
+ - Keep unfinished queues intact if a save fails or the saved queue cannot be read.
+ - Fix Library navigation at drive roots and keep renames within the current folder.
+ - Handle invalid download limits and close more reliably on termination signals.
+ - Keep player metadata available until playback starts and handle multiple
+   selected links in VLC.
+
 Media Downloader Modern 6.1.0
  - Smooth animations for pages, buttons, switches, dialogs, lists, progress and scrolling.
    They can be turned off in Settings.
