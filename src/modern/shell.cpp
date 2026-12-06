@@ -45,7 +45,7 @@ namespace
 			       { "About","About","info" } } ;
 
 	constexpr int pageCount = 6 ;
-	constexpr int expandedWidth = 208 ;
+	constexpr int expandedWidth = 224 ;
 	constexpr int compactWidth = 64 ;
 	constexpr int compactBelow = 900 ;
 
@@ -79,7 +79,10 @@ namespace
 
 			m_width = new Ease( this,steady,[ this ](){
 
-				this->setFixedWidth( qRound( m_width->value() ) ) ;
+				const auto w = qRound( m_width->value() ) ;
+
+				this->setFixedWidth( w ) ;
+				m_brand->setVisible( w == expandedWidth ) ;
 			} ) ;
 
 			brand->addWidget( logo ) ;
@@ -353,7 +356,7 @@ namespace
 #endif
 }
 
-void buildShell( QWidget * window,Ui::MainWindow& ui )
+void buildShell( QWidget * window,Ui::MainWindow& ui,const std::function< void() >& openFolder )
 {
 	window->setMinimumSize( 780,600 ) ;
 	window->setMaximumSize( QWIDGETSIZE_MAX,QWIDGETSIZE_MAX ) ;
@@ -364,7 +367,7 @@ void buildShell( QWidget * window,Ui::MainWindow& ui )
 	ui.tabWidget->setMinimumSize( 0,0 ) ;
 	ui.tabWidget->setMaximumSize( QWIDGETSIZE_MAX,QWIDGETSIZE_MAX ) ;
 
-	buildDownloadPage( ui ) ;
+	buildDownloadPage( ui,openFolder ) ;
 	buildBatchPage( ui ) ;
 	buildPlaylistPage( ui ) ;
 	buildLibraryPage( ui ) ;

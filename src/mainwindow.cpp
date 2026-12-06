@@ -52,7 +52,9 @@ MainWindow::MainWindow( QApplication& app,
 	modern::setMotion( s.smoothAnimations(),[ &s ]( bool e ){ s.setSmoothAnimations( e ) ; } ) ;
 
 	// The old layout stays in mainwindow.ui, this moves its widgets into the new one
-	modern::buildShell( this,m_ui.get() ) ;
+	modern::buildShell( this,m_ui.get(),[ &s ](){
+		utility::openDownloadFolderPath( s.downloadFolder() ) ;
+	} ) ;
 
 	MainWindow::setUpSignals( this ) ;
 

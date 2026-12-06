@@ -16,8 +16,7 @@ void modern::buildLibraryPage(Ui::MainWindow &u)
     bar->setSpacing(8);
     box->addLayout(bar);
     box->addSpacing(4);
-    bar->addWidget(heading(QObject::tr("Library"), u.tabLibrary));
-    bar->addStretch();
+    bar->addWidget(heading(QObject::tr("Library"), u.tabLibrary), 1);
     bar->addWidget(u.pbLibraryCancel);
     // Cancel is never disabled, but it only does something while the rest of the page is
     auto syncCancel = [&u]() { u.pbLibraryCancel->setVisible(!u.pbLibraryRefresh->isEnabled()); };

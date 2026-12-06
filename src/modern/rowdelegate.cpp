@@ -275,8 +275,8 @@ namespace
 					glide( m.hover,m.index == m_hover ? 1 : 0,55 ) ;
 					glide( m.percent,m.percentTarget,140 ) ;
 
-					m.appear = qMin( 1.0,m.appear + ms / 240 ) ;
-					m.pop    = qMin( 1.0,m.pop + ms / 320 ) ;
+					m.appear = motionEnabled() ? qMin( 1.0,m.appear + ms / 240 ) : 1.0 ;
+					m.pop    = motionEnabled() ? qMin( 1.0,m.pop + ms / 320 ) : 1.0 ;
 
 					m_table.viewport()->update( 0,r.top(),width,r.height() ) ;
 				}

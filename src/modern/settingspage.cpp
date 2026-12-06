@@ -10,8 +10,11 @@
 #include "ui_mainwindow.h"
 
 #include <QCheckBox>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QTabBar>
 #include <QTimer>
@@ -60,7 +63,10 @@ public:
     {
         marker = new modern::Ease(this, modern::steady, [this]() { viewport()->update(); });
         QObject::connect(this, &QListWidget::currentRowChanged, this, [this](int row) {
-            const auto y = visualItemRect(item(row)).top() + verticalOffset();
+            auto *it = item(row);
+            if (!it)
+                return;
+            const auto y = visualItemRect(it).top() + verticalOffset();
             if (isVisible())
                 marker->to(y);
             else
@@ -134,8 +140,11 @@ void setting(QVBoxLayout *box, QLabel *label, const QString &help, QList<QWidget
     line->addLayout(left, 2);
     auto *right = new QHBoxLayout;
     right->setSpacing(6);
-    for (int i = 0; i < controls.size(); ++i)
+    for (int i = 0; i < controls.size(); ++i) {
+        if (i == 0)
+            controls[i]->setMinimumWidth(0);
         right->addWidget(controls[i], i == 0 ? 1 : 0);
+    }
     line->addLayout(right, 3);
     box->addLayout(line);
 }
@@ -177,8 +186,7 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     const auto &t = tokens();
     auto *outer = pageLayout(u.tabConfigure);
     auto *top = new QHBoxLayout;
-    top->addWidget(heading(QObject::tr("Settings"), u.tabConfigure));
-    top->addStretch();
+    top->addWidget(heading(QObject::tr("Settings"), u.tabConfigure), 1);
     top->addWidget(u.pbConfigureSave);
     outer->addLayout(top);
     outer->addSpacing(4);
@@ -193,7 +201,7 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
         "QListWidget::item:hover { color: %1; }"
         "QListWidget::item:selected { background: transparent; color: %1; }")
         .arg(t.text.name(), t.muted.name()));
-    nav->setFixedWidth(164);
+    nav->setFixedWidth(148);
     nav->setTextElideMode(Qt::ElideNone);
     nav->setWordWrap(true);
     nav->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -347,6 +355,25 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     buttons(reset, {u.pbConfigureConfirmResetNo, u.pbConfigureConfirmResetYes});
 
     u.pbConfigureQuit->hide();
+
+    // Prevent long switch/radio labels and wide combo boxes from forcing Settings cards wider than the scroll viewport at 780px
+    for (auto *b : u.tabWidgetConfigure->findChildren<QAbstractButton *>()) {
+        if (qobject_cast<QCheckBox *>(b) || qobject_cast<QRadioButton *>(b))
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+    for (auto *cb : u.tabWidgetConfigure->findChildren<QComboBox *>()) {
+        cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        cb->setMinimumContentsLength(6);
+        cb->setMinimumWidth(0);
+        cb->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    for (auto *le : u.tabWidgetConfigure->findChildren<QLineEdit *>()) {
+        le->setMinimumWidth(0);
+        le->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    for (auto *lb : u.tabWidgetConfigure->findChildren<QLabel *>()) {
+        lb->setMinimumWidth(0);
+    }
 }
 
 void modern::buildAboutPage(Ui::MainWindow &u)

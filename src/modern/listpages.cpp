@@ -42,8 +42,7 @@ namespace
 		auto m = new QHBoxLayout() ;
 
 		m->setSpacing( 8 ) ;
-		m->addWidget( heading( title,page ) ) ;
-		m->addStretch() ;
+		m->addWidget( heading( title,page ),1 ) ;
 
 		for( auto it : buttons ){
 

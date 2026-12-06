@@ -22,10 +22,10 @@ function Run($file, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$file failed with exit code $LASTEXITCODE" }
 }
 function Get-VerifiedFile($path, $url, $hash) {
-    if (!(Test-Path -LiteralPath $path) -or (Get-FileHash $path).Hash -ne $hash) {
+    if (!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path).Hash -ne $hash) {
         Run 'curl.exe' @('--fail','--location','--retry','3','--silent','--show-error','--output',$path,$url)
     }
-    if ((Get-FileHash $path).Hash -ne $hash) { throw "SHA-256 mismatch for $path" }
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $hash) { throw "SHA-256 mismatch for $path" }
 }
 
 $root = (Resolve-Path "$PSScriptRoot\..").Path
@@ -90,7 +90,7 @@ try {
     Run $iscc @("$build\media-downloader_windows_installer_Qt6.iss")
     $setup = "$dist\MediaDownloaderModern-$version.setup.exe"
     $sums = foreach ($file in $zip,$setup) {
-        '{0}  {1}' -f (Get-FileHash $file).Hash.ToLowerInvariant(),[IO.Path]::GetFileName($file)
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant(),[IO.Path]::GetFileName($file)
     }
     $sums | Set-Content -Encoding Ascii "$dist\SHA256SUMS.txt"
     $sums

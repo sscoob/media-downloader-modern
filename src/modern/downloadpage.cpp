@@ -9,11 +9,9 @@
 
 #include "ui_mainwindow.h"
 
-#include <QDesktopServices>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QTextBlock>
-#include <QUrl>
 
 namespace modern
 {
@@ -90,7 +88,7 @@ namespace
 	class StatusCard : public QFrame
 	{
 	public:
-		StatusCard( QWidget * parent,Ui::MainWindow& ui,QWidget * hero ) :
+		StatusCard( QWidget * parent,Ui::MainWindow& ui,QWidget * hero,const std::function< void() >& openFolder ) :
 			QFrame( parent ),
 			m_log( *ui.plainTextEditLogger ),
 			m_cancel( *ui.pbCancel ),
@@ -142,12 +140,7 @@ namespace
 
 			setRole( m_folder,Role::Ghost,"folder-open" ) ;
 
-			auto path = ui.lineEditConfigureDownloadPath ;
-
-			QObject::connect( m_folder,&QPushButton::clicked,[ path ](){
-
-				QDesktopServices::openUrl( QUrl::fromLocalFile( path->text() ) ) ;
-			} ) ;
+			QObject::connect( m_folder,&QPushButton::clicked,this,openFolder ) ;
 
 			row->addWidget( m_icon ) ;
 			row->addWidget( m_text,1 ) ;
@@ -303,7 +296,7 @@ namespace
 	} ;
 }
 
-void buildDownloadPage( Ui::MainWindow& ui )
+void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFolder )
 {
 	auto page = ui.tabBasickDownloader ;
 	auto m    = pageLayout( page ) ;
@@ -373,7 +366,7 @@ void buildDownloadPage( Ui::MainWindow& ui )
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
-	m->addWidget( new StatusCard( page,ui,hero ) ) ;
+	m->addWidget( new StatusCard( page,ui,hero,openFolder ) ) ;
 	m->addWidget( ui.bdTableWidgetList,1 ) ;
 	m->addWidget( ui.plainTextEditLogger,1 ) ;
 	m->addWidget( hero,1 ) ;

@@ -148,7 +148,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	auto m   = new QHBoxLayout( bar ) ;
 
 	m->setContentsMargins( 0,0,0,0 ) ;
-	m->setSpacing( 8 ) ;
+	m->setSpacing( 6 ) ;
 
 	bar->setSizePolicy( QSizePolicy::Preferred,QSizePolicy::Fixed ) ;
 
@@ -221,6 +221,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	menu->setProperty( "modern","chip" ) ;
 	menu->setProperty( "hasMenu",true ) ;
 	menu->setCursor( Qt::PointingHandCursor ) ;
+	menu->setSizePolicy( QSizePolicy::Fixed,QSizePolicy::Fixed ) ;
 
 	relabel( menu,"Options",QObject::tr( "More" ) ) ;
 
@@ -232,6 +233,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	setRole( toggle,Role::Ghost,"sliders-horizontal" ) ;
 
 	toggle->setCheckable( true ) ;
+	toggle->setSizePolicy( QSizePolicy::Fixed,QSizePolicy::Fixed ) ;
 
 	QObject::connect( toggle,&QPushButton::toggled,drawer,&Collapsible::setOpen ) ;
 
@@ -254,7 +256,7 @@ QWidget * formRow( QWidget * parent,QWidget * label,const QList< QWidget * >& wi
 	auto m   = new QHBoxLayout( row ) ;
 
 	m->setContentsMargins( 0,0,0,0 ) ;
-	m->setSpacing( 8 ) ;
+	m->setSpacing( 6 ) ;
 
 	label->setFixedWidth( 130 ) ;
 

@@ -89,9 +89,15 @@ namespace
 
 			QObject::connect( &m_timer,&QTimer::timeout,this,[ this ](){ this->tick() ; } ) ;
 		}
-		static Clock& get()
+		static QPointer< Clock >& instance()
 		{
 			static QPointer< Clock > clock ;
+
+			return clock ;
+		}
+		static Clock& get()
+		{
+			auto& clock = instance() ;
 
 			if( !clock ){
 
@@ -99,6 +105,13 @@ namespace
 			}
 
 			return *clock ;
+		}
+		static void removeIfAlive( Ease * e )
+		{
+			if( auto clock = instance() ){
+
+				clock->remove( e ) ;
+			}
 		}
 		void add( Ease * e )
 		{
@@ -174,12 +187,12 @@ void Ease::whenDone( std::function< void() > e )
 
 void Ease::to( qreal target )
 {
-	if( qFuzzyCompare( target + 1,m_target + 1 ) ){
-
-		return ;
-	}
-
 	if( !motionEnabled() ){
+
+		if( !m_running && qFuzzyCompare( target + 1,m_value + 1 ) && qFuzzyCompare( target + 1,m_target + 1 ) ){
+
+			return ;
+		}
 
 		QPointer< Ease > self( this ) ;
 
@@ -191,6 +204,11 @@ void Ease::to( qreal target )
 
 			e() ;
 		}
+
+		return ;
+	}
+
+	if( qFuzzyCompare( target + 1,m_target + 1 ) ){
 
 		return ;
 	}
@@ -226,7 +244,7 @@ void Ease::stop()
 
 		m_running = false ;
 
-		Clock::get().remove( this ) ;
+		Clock::removeIfAlive( this ) ;
 	}
 }
 
@@ -234,7 +252,7 @@ bool Ease::step( qreal ms )
 {
 	m_elapsed += ms ;
 
-	auto done = m_elapsed >= m_duration ;
+	auto done = !motionEnabled() || m_duration <= 0 || m_elapsed >= m_duration ;
 
 	m_value = done ? m_target : m_from + ( m_target - m_from ) * m_curve.valueForProgress( m_elapsed / m_duration ) ;
 
@@ -910,18 +928,34 @@ namespace
 	class PopupFade : public QObject
 	{
 	public:
-		PopupFade( QWidget * w ) : QObject( w )
+		PopupFade( QWidget * w ) : QObject( w ),m_target( w )
 		{
 			this->setObjectName( "modernFade" ) ;
 
-			m_ease = new Ease( this,quick,[ this,w ](){ w->setWindowOpacity( m_ease->value() ) ; } ) ;
+			m_ease = new Ease( this,quick,[ this ](){
+
+				if( m_target ){
+
+					m_target->setWindowOpacity( m_ease->value() ) ;
+				}
+			} ) ;
 		}
 		void run()
 		{
 			m_ease->set( 0 ) ;
 			m_ease->to( 1 ) ;
 		}
+		void resetOpaque()
+		{
+			m_ease->set( 1,false ) ;
+
+			if( m_target ){
+
+				m_target->setWindowOpacity( 1.0 ) ;
+			}
+		}
 	private:
+		QPointer< QWidget > m_target ;
 		Ease * m_ease ;
 	} ;
 
@@ -934,12 +968,20 @@ namespace
 		// 33: DWMWA_WINDOW_CORNER_PREFERENCE, unknown before Windows 11
 		DwmSetWindowAttribute( reinterpret_cast< HWND >( w->winId() ),33,&round,sizeof( round ) ) ;
 #endif
+		auto fade = static_cast< PopupFade * >( w->findChild< QObject * >( "modernFade",Qt::FindDirectChildrenOnly ) ) ;
+
 		if( !motionEnabled() ){
+
+			if( fade ){
+
+				fade->resetOpaque() ;
+			}else if( w->windowOpacity() < 1.0 ){
+
+				w->setWindowOpacity( 1.0 ) ;
+			}
 
 			return ;
 		}
-
-		auto fade = static_cast< PopupFade * >( w->findChild< QObject * >( "modernFade",Qt::FindDirectChildrenOnly ) ) ;
 
 		if( !fade ){
 
@@ -1061,14 +1103,16 @@ namespace
 
 			w->setGraphicsEffect( this ) ;
 
+			QPointer< QWidget > target( w ) ;
+
 			// Removing the effect deletes the animation that just ended: not from inside of it
-			m_ease->whenDone( [ this,w ](){
+			m_ease->whenDone( [ this,target ](){
 
-				QTimer::singleShot( 0,this,[ this,w ](){
+				QTimer::singleShot( 0,this,[ this,target ](){
 
-					if( w->graphicsEffect() == this ){
+					if( target && target->graphicsEffect() == this ){
 
-						w->setGraphicsEffect( nullptr ) ;
+						target->setGraphicsEffect( nullptr ) ;
 					}
 				} ) ;
 			} ) ;
@@ -1100,9 +1144,18 @@ void installMotion( QApplication& app )
 
 void reveal( QWidget * w,int distance,int duration )
 {
+	if( !w ){
+
+		return ;
+	}
+
 	if( motionEnabled() ){
 
 		new RevealEffect( w,distance,duration ) ;
+
+	}else if( dynamic_cast< RevealEffect * >( w->graphicsEffect() ) ){
+
+		w->setGraphicsEffect( nullptr ) ;
 	}
 }
 
@@ -1150,7 +1203,7 @@ void Collapsible::setOpen( bool e )
 
 int Collapsible::contentHeight() const
 {
-	auto h = m_content->hasHeightForWidth() ? m_content->heightForWidth( this->width() ) : m_content->sizeHint().height() ;
+	auto h = this->width() > 0 && m_content->hasHeightForWidth() ? m_content->heightForWidth( this->width() ) : m_content->sizeHint().height() ;
 
 	return h + m_margin ;
 }

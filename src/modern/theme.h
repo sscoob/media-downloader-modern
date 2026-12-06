@@ -18,6 +18,7 @@
 #include <QString>
 #include <QTableWidget>
 #include <QWidget>
+#include <functional>
 
 namespace Ui
 {
@@ -80,7 +81,7 @@ namespace modern
 	QFrame * fullPageOverlay( QWidget * page,QWidget * trigger ) ;
 
 	// Per page builders. They only move existing widgets into layouts.
-	void buildDownloadPage( Ui::MainWindow& ) ;
+	void buildDownloadPage( Ui::MainWindow&,const std::function< void() >& openFolder ) ;
 	void buildBatchPage( Ui::MainWindow& ) ;
 	void buildPlaylistPage( Ui::MainWindow& ) ;
 	void buildLibraryPage( Ui::MainWindow& ) ;
@@ -88,7 +89,7 @@ namespace modern
 	void buildAboutPage( Ui::MainWindow& ) ;
 
 	// Sidebar, page header and window chrome. Calls all builders above.
-	void buildShell( QWidget * window,Ui::MainWindow& ) ;
+	void buildShell( QWidget * window,Ui::MainWindow&,const std::function< void() >& openFolder ) ;
 
 	// Call after Ui::MainWindow::retranslateUi
 	void retranslateShell() ;

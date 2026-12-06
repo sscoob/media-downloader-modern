@@ -614,7 +614,11 @@ static QLabel * label( const QString& text,QWidget * parent,const char * kind )
 
 QLabel * heading( const QString& text,QWidget * parent )
 {
-	return label( text,parent,"heading" ) ;
+	auto m = label( text,parent,"heading" ) ;
+
+	m->setWordWrap( true ) ;
+
+	return m ;
 }
 
 QLabel * caption( const QString& text,QWidget * parent )

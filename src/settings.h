@@ -147,7 +147,7 @@ public:
 			const settings::mediaPlayer::PlayerOpts& m_playerOpts ;
 			Logger& m_logger ;
 			const QString& m_appDataPath ;
-			const QJsonObject& m_obj ;
+			QJsonObject m_obj ;
 			settings& m_settings ;
 			bool m_multipleItems = false ;
 		} ;
