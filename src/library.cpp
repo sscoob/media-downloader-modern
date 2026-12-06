@@ -158,27 +158,29 @@ library::library( const Context& ctx ) :
 
 		if( m_table.stuffAt( row ) == directoryEntries::ICON::FOLDER ){
 
-			m_currentPath +=  "/" + s ;
+			m_currentPath = QDir( m_currentPath ).filePath( s ) ;
 
 			this->showContents( m_currentPath ) ;
 		}else{
-			m_ctx.Engines().openUrls( m_currentPath + "/" + s ) ;
+			m_ctx.Engines().openUrls( QDir( m_currentPath ).filePath( s ) ) ;
 		}
 	} ) ;
 }
 
 void library::moveUp()
 {
-	if( m_currentPath != m_downloadFolder ){
+	const auto current = QDir::cleanPath( m_currentPath ) ;
+	const auto root = QDir::cleanPath( m_downloadFolder ) ;
 
-		auto m = m_currentPath.lastIndexOf( '/' ) ;
+	if( current != root ){
 
-		if( m != -1 ){
+		QDir dir( current ) ;
 
-			m_currentPath.truncate( m ) ;
+		if( dir.cdUp() ){
+
+			m_currentPath = dir.path() ;
+			this->showContents( m_currentPath ) ;
 		}
-
-		this->showContents( m_currentPath ) ;
 	}
 }
 

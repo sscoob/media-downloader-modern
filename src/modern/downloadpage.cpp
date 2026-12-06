@@ -54,9 +54,12 @@ namespace
 			if( s.text.isEmpty() ){
 
 				s.text   = line ;
-				s.failed = line.startsWith( "ERROR" ) || line.startsWith( QObject::tr( "Download Failed" ) ) ;
+				s.failed = line.startsWith( "ERROR" ) ||
+					   line.startsWith( "Download Failed" ) ||
+					   line.startsWith( QObject::tr( "Download Failed" ) ) ;
 
-				s.cancelled = line.startsWith( "Download Cancelled" ) ;
+				s.cancelled = line.startsWith( "Download Cancelled" ) ||
+					      line.startsWith( "Download cancelled" ) ;
 
 				// Older lines are about something that is already finished
 				auto m = percent.match( line ) ;

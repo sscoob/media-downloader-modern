@@ -34,6 +34,7 @@
 #include <QFileDialog>
 #include <QSysInfo>
 #include <QFile>
+#include <QSaveFile>
 #include <QDir>
 #include <QJsonDocument>
 #include <QDialog>
@@ -1130,13 +1131,15 @@ void utility::saveDownloadList( const Context& ctx,tableWidget& tableWidget,bool
 
 			auto m = engines::file( e,ctx.logger() ).readAll() ;
 
-			QFile::remove( e ) ;
+			QJsonParseError err ;
+			const auto doc = QJsonDocument::fromJson( m,&err ) ;
 
-			const auto rr = QJsonDocument::fromJson( m ).array() ;
+			if( err.error == QJsonParseError::NoError && doc.isArray() ){
 
-			for( const auto it : rr ){
+				for( const auto& it : doc.array() ){
 
-				arr.append( it ) ;
+					arr.append( it ) ;
+				}
 			}
 		}
 
@@ -1144,7 +1147,12 @@ void utility::saveDownloadList( const Context& ctx,tableWidget& tableWidget,bool
 
 			auto m = QJsonDocument( arr ).toJson( QJsonDocument::Indented ) ;
 
-			engines::file( e,ctx.logger() ).write( m ) ;
+			QSaveFile out( e ) ;
+
+			if( out.open( QIODevice::WriteOnly ) && out.write( m ) == m.size() ){
+
+				out.commit() ;
+			}
 		}
 	}
 }
@@ -2298,7 +2306,7 @@ void utility::contextMenuForDirectUrl( std::vector< UrlLinks > links,
 						ss.append( m_links[ i ].toList() ) ;
 					}
 
-					auto ac = m_mediaPlayer.ac( ss,a,adp,m_obj ) ;
+					auto ac = m_mediaPlayer.ac( ss,a,adp,m_obj,true ) ;
 
 					QObject::connect( ee,act,ac.move() ) ;
 				}
@@ -2401,6 +2409,27 @@ quint64 utility::simpleRandomNumber()
 	return static_cast< quint64 >( time( nullptr ) ) ;
 }
 
+static bool isValidRenameTarget( const QString& name )
+{
+	if( name.isEmpty() || name == "." || name == ".." ){
+
+		return false ;
+	}
+
+	if( name.contains( '/' ) || name.contains( '\\' ) ){
+
+		return false ;
+	}
+
+#ifdef Q_OS_WIN
+	if( name.contains( ':' ) ){
+
+		return false ;
+	}
+#endif
+	return true ;
+}
+
 QString utility::rename( const Context& ctx,
 			QTableWidgetItem& item,
 			const QString& cwd,
@@ -2408,6 +2437,18 @@ QString utility::rename( const Context& ctx,
 			const QString& oldName )
 {
 	Logger& logger = ctx.logger() ;
+
+	if( !isValidRenameTarget( newName ) ){
+
+		auto id = utility::loggerID() ;
+		auto bar = utility::barLine() ;
+
+		logger.add( bar,id ) ;
+		logger.add( QObject::tr( "Renaming Failed: %3" ).arg( QObject::tr( "Invalid file name" ) ),id ) ;
+		logger.add( bar,id ) ;
+
+		return {} ;
+	}
 
 	auto oldPath = cwd + "/" + oldName ;
 	auto newPath = cwd + "/" + newName ;

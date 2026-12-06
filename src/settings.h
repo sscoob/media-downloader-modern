@@ -123,13 +123,15 @@ public:
 				const settings::mediaPlayer::PlayerOpts& opts,
 				const QString& app,
 				const QJsonObject& obj,
-				settings& ss ) :
+				settings& ss,
+				bool multipleItems = false ) :
 				m_urls( urls ),
 				m_playerOpts( opts ),
 				m_logger( logger ),
 				m_appDataPath( app ),
 				m_obj( obj ),
-				m_settings( ss )
+				m_settings( ss ),
+				m_multipleItems( multipleItems )
 			{
 			}
 			action move()
@@ -147,6 +149,7 @@ public:
 			const QString& m_appDataPath ;
 			const QJsonObject& m_obj ;
 			settings& m_settings ;
+			bool m_multipleItems = false ;
 		} ;
 
 		mediaPlayer( settings&,const std::vector< settings::mediaPlayer::PlayerOpts >&,Logger& ) ;
@@ -161,9 +164,10 @@ public:
 		settings::mediaPlayer::action ac(  const QStringList& urls,
 						  const settings::mediaPlayer::PlayerOpts& opts,
 						  const QString& appDataPath,
-						  const QJsonObject& obj ) const
+						  const QJsonObject& obj,
+						  bool multipleItems = false ) const
 		{
-			return { urls,m_logger,opts,appDataPath,obj,m_settings } ;
+			return { urls,m_logger,opts,appDataPath,obj,m_settings,multipleItems } ;
 		}
 	private:
 		const std::vector< settings::mediaPlayer::PlayerOpts >& m_playerOpts ;

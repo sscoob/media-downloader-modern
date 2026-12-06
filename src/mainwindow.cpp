@@ -56,6 +56,18 @@ MainWindow::MainWindow( QApplication& app,
 
 	MainWindow::setUpSignals( this ) ;
 
+	auto signalTimer = new QTimer( this ) ;
+
+	connect( signalTimer,&QTimer::timeout,[ this ](){
+
+		if( MainWindow::consumeSignal() ){
+
+			this->quitApp() ;
+		}
+	} ) ;
+
+	signalTimer->start( 250 ) ;
+
 	this->setTitle( m_appName ) ;
 
 	qRegisterMetaType< utility::networkReply >() ;
@@ -277,15 +289,32 @@ MainWindow::~MainWindow()
 
 MainWindow * MainWindow::m_mainWindow ;
 
+namespace
+{
+	volatile std::sig_atomic_t s_pendingTerminationSignal = 0 ;
+}
+
+bool MainWindow::consumeSignal()
+{
+	if( s_pendingTerminationSignal != 0 ){
+
+		s_pendingTerminationSignal = 0 ;
+		return true ;
+	}
+
+	return false ;
+}
+
 void MainWindow::setUpSignals( MainWindow * m )
 {
 	m_mainWindow = m ;
-	MainWindow::setUpSignal( SIGTERM,SIGSEGV,SIGINT,SIGABRT ) ;
+	s_pendingTerminationSignal = 0 ;
+	MainWindow::setUpSignal( SIGTERM,SIGINT ) ;
 }
 
 void MainWindow::signalHandler( int )
 {
-	m_mainWindow->quitApp() ;
+	s_pendingTerminationSignal = 1 ;
 }
 
 void MainWindow::setUpSignal( int sig )

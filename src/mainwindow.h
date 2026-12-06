@@ -102,6 +102,7 @@ private:
 	void processEventSlot( const QByteArray& ) ;
 
 	static void signalHandler( int ) ;
+	static bool consumeSignal() ;
 	static void setUpSignal( int ) ;
 	template< typename Int,typename ... INTS >
 	static void setUpSignal( Int sig,INTS ... sigs )

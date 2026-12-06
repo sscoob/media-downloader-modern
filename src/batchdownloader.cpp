@@ -1893,12 +1893,14 @@ void batchdownloader::parseDataFromObject( Items& items,const QJsonObject& obj,c
 
 void batchdownloader::getListFromFile( const QString& e,bool deleteFile )
 {
-	engines::file::readAll( e,m_ctx.logger(),[ this,deleteFile,e ]( bool,QByteArray list ){
+	engines::file::readAll( e,m_ctx.logger(),[ this,deleteFile,e ]( bool ok,QByteArray list ){
 
-		if( deleteFile ){
+		if( !ok ){
 
-			QFile::remove( e ) ;
+			return ;
 		}
+
+		bool parsed = false ;
 
 		if( !list.isEmpty() ){
 
@@ -1906,7 +1908,14 @@ void batchdownloader::getListFromFile( const QString& e,bool deleteFile )
 
 			if( list.startsWith( '[' ) || list.startsWith( '{' ) ){
 
-				this->parseDataFromFile( items,list ) ;
+				QJsonParseError err ;
+				QJsonDocument::fromJson( list,&err ) ;
+
+				if( err.error == QJsonParseError::NoError ){
+
+					parsed = true ;
+					this->parseDataFromFile( items,list ) ;
+				}
 			}else{
 				list.replace( "\r","" ) ;
 
@@ -1917,6 +1926,8 @@ void batchdownloader::getListFromFile( const QString& e,bool deleteFile )
 						items.add( it ) ;
 					}
 				}
+
+				parsed = items.size() > 0 ;
 			}
 
 			if( items.size() ){
@@ -1924,6 +1935,13 @@ void batchdownloader::getListFromFile( const QString& e,bool deleteFile )
 				m_ui.tabWidget->setCurrentIndex( 1 ) ;
 				this->parseItems( items.move(),{ false,false } ) ;
 			}
+		}else{
+			parsed = true ;
+		}
+
+		if( deleteFile && parsed ){
+
+			QFile::remove( e ) ;
 		}
 	} ) ;
 }

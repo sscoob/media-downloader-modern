@@ -3,7 +3,8 @@
 - **Baseline commit:** `9f9ad4cc` (`main`)
 - **Version:** `6.1.0`
 - **Date:** 2026-12-06
-- **Scope:** Consolidated bug-hunt report combining Runs 1–4 with Run 5 verification, Qt 6 reproduction probes, and newly discovered defects. No application source files were modified in this audit.
+- **Scope:** Consolidated bug-hunt report combining Runs 1–4 with Run 5 verification, Qt 6 reproduction probes, and fixes for all 7 confirmed findings.
+- **Status:** All 7 findings below are **FIXED** on `main`.
 
 ---
 

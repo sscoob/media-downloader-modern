@@ -1413,7 +1413,7 @@ void configure::saveOptions()
 
 		if( ok ){
 
-			if( m == 0 ){
+			if( m <= 0 ){
 
 				m_settings.setMaxConcurrentDownloads( 4 ) ;
 			}else{

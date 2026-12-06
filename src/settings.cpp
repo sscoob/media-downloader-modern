@@ -586,6 +586,11 @@ size_t settings::maxConcurrentDownloads()
 {
 	auto m = this->getOption( "MaxConcurrentDownloads",4 ) ;
 
+	if( m <= 0 ){
+
+		return 4 ;
+	}
+
 	return static_cast< size_t >( m ) ;
 }
 
@@ -1541,6 +1546,11 @@ QString settings::tmpFile( const QString& e,const QString& s )
 
 QStringList settings::mediaPlayer::action::setVLCoptions( const QStringList& m ) const
 {
+	if( m.size() < 2 ){
+
+		return m ;
+	}
+
 	QStringList urls ;
 
 	urls.append( m[ 0 ] ) ;
@@ -1571,7 +1581,7 @@ void settings::mediaPlayer::action::operator()() const
 
 				auto m = f.args() ;
 
-				if( m_urls.size() > 1 ){
+				if( m_urls.size() > 1 && !m_multipleItems ){
 
 					m.append( this->setVLCoptions( m_urls ) ) ;
 				}else{
@@ -1611,7 +1621,7 @@ void settings::mediaPlayer::action::operator()() const
 
 	}else if( m_playerOpts.exePath.contains( "vlc",Qt::CaseInsensitive ) ){
 
-		if( m_urls.size() > 1 ){
+		if( m_urls.size() > 1 && !m_multipleItems ){
 
 			this->run( m_playerOpts.exePath,this->setVLCoptions( m_urls ) ) ;
 		}else{
