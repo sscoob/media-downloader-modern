@@ -73,7 +73,13 @@ namespace utility
 			impl::qJsonArrJoin( arr,std::forward< Rest >( rest ) ... ) ;
 		}
 	}
-
+	template< typename T >
+	QJsonObject QJsonObj( const QString& key,const T& t )
+	{
+		QJsonObject obj ;
+		obj.insert( key,t ) ;
+		return obj ;
+	}
 	template< typename ... Args >
 	static QJsonArray QJsonArrayJoin( Args&& ... args )
 	{
@@ -965,7 +971,7 @@ namespace utility
 	bool platformisFlatPak() ;
 	bool platformIsAppImage() ;
 	bool filenameTooLongError( const QByteArray& ) ;
-	QString truncateFileName( const QByteArray& ) ;
+	QString truncateFileName( const QString&,const QByteArray& ) ;
 	QString shortFileNameTemplate( const QString& ) ;
 	void applyShortFileNameTemplate( QStringList&,const QString& ) ;
 	bool addData( const QByteArray& ) ;
