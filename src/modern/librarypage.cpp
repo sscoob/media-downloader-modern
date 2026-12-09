@@ -8,6 +8,7 @@
 #include "ui_mainwindow.h"
 
 #include <QHeaderView>
+#include <QShortcut>
 
 void modern::buildLibraryPage(Ui::MainWindow &u)
 {
@@ -39,11 +40,26 @@ void modern::buildLibraryPage(Ui::MainWindow &u)
     table->horizontalHeader()->setTextElideMode(Qt::ElideLeft);
     if (auto *path = table->horizontalHeaderItem(1))
         path->setTextAlignment(Qt::AlignLeading | Qt::AlignVCenter);
+    auto *search = tableFilter(table, 1, u.tabLibrary);
+    box->addWidget(search);
+    // Ctrl+F only while the library is on screen
+    auto *find = new QShortcut(QKeySequence::Find, u.tabLibrary);
+    QObject::connect(find, &QShortcut::activated, search, [search]() {
+        search->setFocus(Qt::ShortcutFocusReason);
+        search->selectAll();
+    });
+    // Another folder: start over with every row
+    QObject::connect(table->model(), &QAbstractItemModel::rowsRemoved, search, [table, search]() {
+        if (table->rowCount() == 0)
+            search->clear();
+    });
     box->addWidget(table, 1);
     emptyState(table, "library", QObject::tr("This folder is empty"),
                QObject::tr("Files saved here will appear in your library."));
 
-    auto *dialog = new QVBoxLayout(overlay(u.tabLibrary, u.labelLibraryWidgetOverMainTable));
+    auto *card = overlay(u.tabLibrary, u.labelLibraryWidgetOverMainTable);
+    closeOnEscape(card, u.pbLibraryCancelRename);
+    auto *dialog = new QVBoxLayout(card);
     dialog->setContentsMargins(24, 22, 24, 22);
     dialog->setSpacing(14);
     u.labelLibrarySetNewFileName->setAlignment(Qt::AlignLeading | Qt::AlignVCenter);

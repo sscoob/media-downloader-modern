@@ -31,6 +31,10 @@ The installer can sit alongside the original app. Installed copies share prefere
 - Drop a link on the window. Open the folder with one click when a download is done.
 - The new labels are translated to every language of the app.
 - A resizable window that also fits small screens.
+- Keyboard first: press F1 for the list. Ctrl+V pastes a copied link from anywhere, Ctrl+L jumps to the link box, Esc closes dialogs, Alt+Left goes back.
+- The link box offers the link on your clipboard with one click. Failed downloads can be retried or their error copied in one click.
+- Batch and Playlist count what is done, running and failed. Library has a search box.
+- Progress on the Windows taskbar button, which flashes when everything is finished.
 
 | | |
 | --- | --- |
@@ -44,6 +48,7 @@ The installer can sit alongside the original app. Installed copies share prefere
 - Deleting a folder in Library followed junctions and deleted files outside of it.
 - Canceling a delete went on with the next file, and a delete prompt could act on another row.
 - Sizes above 2 GiB, the order of formats, progress numbers and some file names were wrong.
+- Batch took the keyboard focus away from other pages whenever an item was added.
 
 Each fix is also a small branch on top of the original code (`fix/...`).
 

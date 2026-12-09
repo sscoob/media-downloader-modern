@@ -1,3 +1,21 @@
+Media Downloader Modern 6.2.0
+ - Keyboard shortcuts: F1 lists them all. Ctrl+L goes to the link box, Ctrl+V pastes a
+   copied link from anywhere (in Batch it is added right away), Ctrl+F searches the
+   library, Ctrl+S saves settings, Ctrl+, opens Settings, Esc closes dialogs and
+   Alt+Left or the mouse back button returns to the previous page.
+ - The link box offers the link on your clipboard with one click and has a clear button.
+   Links wrapped in quotes or angle brackets are cleaned up.
+ - A failed download can be retried or its error copied straight from the status card.
+ - Batch and Playlist show how many items are done, downloading and failed.
+ - Library has a search box.
+ - Download progress shows on the Windows taskbar button, and the button flashes when
+   everything finishes while the app is in the background.
+ - Short confirmations for saved settings, copied errors and added links.
+ - Settings has an Open button next to the download folder.
+ - Fix Batch taking the keyboard focus away from other pages when items arrive.
+ - Fix a possible crash when the list was emptied while a download finished.
+ - Fix dropping links over some parts of the window and dialog cancel buttons without style.
+
 
 Media Downloader Modern 6.1.1
  - Keep Settings within the window at compact sizes and improve header layout.

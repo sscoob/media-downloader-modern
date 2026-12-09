@@ -8,8 +8,12 @@
 #include "motion.h"
 
 #include <QAbstractItemModel>
+#include <QApplication>
+#include <QClipboard>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QStyle>
+#include <QUrl>
 
 #include <memory>
 
@@ -100,6 +104,104 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 
 	m->addWidget( link ) ;
 	m->addWidget( url,1 ) ;
+
+	// Shows the link that is on the clipboard, one click puts it in the box
+	auto suggest = new QPushButton( field ) ;
+
+	suggest->setProperty( "modern","chip" ) ;
+	suggest->setCursor( Qt::PointingHandCursor ) ;
+	suggest->setFocusPolicy( Qt::TabFocus ) ;
+	suggest->setSizePolicy( QSizePolicy::Maximum,QSizePolicy::Fixed ) ;
+	suggest->hide() ;
+
+	m->addWidget( suggest ) ;
+
+	auto clear = url->addAction( icon( "x",tokens().muted ),QLineEdit::TrailingPosition ) ;
+
+	clear->setVisible( false ) ;
+
+	auto syncClear = [ clear,url ](){
+
+		clear->setToolTip( QObject::tr( "Clear" ) ) ;
+		clear->setVisible( !url->text().isEmpty() && url->isEnabled() && !url->isReadOnly() ) ;
+	} ;
+
+	QObject::connect( clear,&QAction::triggered,url,[ url ](){
+
+		url->clear() ;
+		url->setFocus() ;
+	} ) ;
+
+	// A link that was in the box once is not offered again
+	auto used = std::make_shared< QString >() ;
+
+	auto syncSuggest = [ suggest,url,field,used ](){
+
+		auto link = url->text().isEmpty() && url->isEnabled() ? webLink( QApplication::clipboard()->text() ) : QString() ;
+
+		auto show = !link.isEmpty() && link != *used && field->width() > 700 ;
+
+		if( show ){
+
+			QUrl u( link ) ;
+
+			auto shortLink = u.host().remove( QRegularExpression( "^www\\." ) ) + u.path() ;
+
+			if( u.hasQuery() ){
+
+				shortLink += "?" + u.query() ;
+			}
+
+			auto text = QObject::tr( "Paste %1" ).arg( suggest->fontMetrics().elidedText( shortLink,Qt::ElideRight,180 ) ) ;
+
+			suggest->setText( text ) ;
+			suggest->setToolTip( link ) ;
+			suggest->setAccessibleName( text ) ;
+			suggest->setProperty( "link",link ) ;
+		}
+
+		if( show && suggest->isHidden() ){
+
+			suggest->show() ;
+
+			reveal( suggest,4,quick ) ;
+		}else{
+			suggest->setVisible( show ) ;
+		}
+	} ;
+
+	QObject::connect( suggest,&QPushButton::clicked,url,[ suggest,url ](){
+
+		url->setText( suggest->property( "link" ).toString() ) ;
+		url->setFocus() ;
+		url->end( false ) ;
+	} ) ;
+
+	QObject::connect( url,&QLineEdit::textChanged,field,[ syncClear,syncSuggest,used ]( const QString& text ){
+
+		auto link = webLink( text ) ;
+
+		if( !link.isEmpty() ){
+
+			*used = link ;
+		}
+
+		syncClear() ;
+		syncSuggest() ;
+	} ) ;
+
+	QObject::connect( QApplication::clipboard(),&QClipboard::dataChanged,field,syncSuggest ) ;
+
+	new Watch( url,{ QEvent::EnabledChange,QEvent::LanguageChange },[ syncClear,syncSuggest ](){
+
+		syncClear() ;
+		syncSuggest() ;
+	} ) ;
+
+	new Watch( field,{ QEvent::Show,QEvent::Resize },syncSuggest ) ;
+
+	// Other apps change the clipboard while this one is in the background
+	new Watch( url->window(),{ QEvent::WindowActivate },syncSuggest ) ;
 
 	for( auto it : trailing ){
 

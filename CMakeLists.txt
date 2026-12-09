@@ -15,7 +15,7 @@ set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set( PGR_VERSION "6.1.1" )
+set( PGR_VERSION "6.2.0" )
 set( COPYRIGHT_YEARS "2021-2026" )
 
 INCLUDE(GNUInstallDirs)
@@ -111,6 +111,7 @@ set(SRC
     src/modern/rowdelegate.cpp
     src/modern/settingspage.cpp
     src/modern/librarypage.cpp
+    src/modern/extras.cpp
     src/engines/tests.cpp
     src/engines/yt-dlp.cpp
     src/engines/generic.cpp
@@ -126,6 +127,13 @@ set(SRC
     src/engines/deno.cpp )
 
 set(RESOURCES src/icon.qrc src/modern/modern.qrc )
+
+# Test builds only: saves pictures of every page, see src/modern/snapshot.cpp
+option(MODERN_SNAPSHOTS "Build the page snapshot walker" OFF)
+if(MODERN_SNAPSHOTS)
+    list(APPEND SRC src/modern/snapshot.cpp)
+    add_definitions(-DMODERN_SNAPSHOTS)
+endif()
 
 if(MINGW)
     # windres cannot take include paths with spaces, and the icon needs none
@@ -150,7 +158,11 @@ endif()
 
 if(BUILD_WITH_QT6)
     if(WIN32)
-        target_link_libraries(media-downloader advapi32 dwmapi iphlpapi Qt6::Widgets Qt6::Core Qt6::Network)
+        target_link_libraries(media-downloader advapi32 dwmapi iphlpapi ole32 uuid Qt6::Widgets Qt6::Core Qt6::Network)
+        if(MODERN_SNAPSHOTS)
+            find_package(Qt6 REQUIRED COMPONENTS Gui)
+            target_link_libraries(media-downloader Qt6::GuiPrivate)
+        endif()
     else()
         if(APPLE)
             target_link_libraries(MediaDownloader Qt6::Widgets Qt6::Core Qt6::Network)
@@ -160,7 +172,7 @@ if(BUILD_WITH_QT6)
     endif()
 else()
     if(WIN32)
-        target_link_libraries(media-downloader advapi32 dwmapi iphlpapi Qt5::Widgets Qt5::Core Qt5::Network)
+        target_link_libraries(media-downloader advapi32 dwmapi iphlpapi ole32 uuid Qt5::Widgets Qt5::Core Qt5::Network)
     else()
         if(APPLE)
              target_link_libraries(MediaDownloader Qt5::Widgets Qt5::Core Qt5::Network)

@@ -52,5 +52,8 @@
 		<file>i18n/tr_TR.json</file>
 		<file>i18n/uk_UA.json</file>
 		<file>i18n/zh_CN.json</file>
+		<file alias="copy.svg">icons/copy.svg</file>
+		<file alias="rotate-ccw.svg">icons/rotate-ccw.svg</file>
+		<file alias="search.svg">icons/search.svg</file>
 	</qresource>
 </RCC>

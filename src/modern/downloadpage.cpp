@@ -9,6 +9,8 @@
 
 #include "ui_mainwindow.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QTextBlock>
@@ -92,6 +94,7 @@ namespace
 			QFrame( parent ),
 			m_log( *ui.plainTextEditLogger ),
 			m_cancel( *ui.pbCancel ),
+			m_url( *ui.lineEditURL ),
 			m_download( *ui.pbDownload ),
 			m_table( *ui.bdTableWidgetList ),
 			m_hero( hero )
@@ -142,9 +145,34 @@ namespace
 
 			QObject::connect( m_folder,&QPushButton::clicked,this,openFolder ) ;
 
+			m_copy = new QPushButton( this ) ;
+
+			setRole( m_copy,Role::Icon,"copy" ) ;
+
+			QObject::connect( m_copy,&QPushButton::clicked,this,[ this ](){
+
+				QApplication::clipboard()->setText( m_full ) ;
+
+				toast( QObject::tr( "Error copied" ) ) ;
+			} ) ;
+
+			m_retry = new QPushButton( QObject::tr( "Try again" ),this ) ;
+
+			setRole( m_retry,Role::Ghost,"rotate-ccw" ) ;
+
+			QObject::connect( m_retry,&QPushButton::clicked,this,[ this ](){
+
+				if( m_download.isEnabled() ){
+
+					m_download.click() ;
+				}
+			} ) ;
+
 			row->addWidget( m_icon ) ;
 			row->addWidget( m_text,1 ) ;
 			row->addWidget( m_percent ) ;
+			row->addWidget( m_copy ) ;
+			row->addWidget( m_retry ) ;
 			row->addWidget( m_folder ) ;
 			row->addWidget( details ) ;
 
@@ -157,7 +185,18 @@ namespace
 
 			QObject::connect( &m_log,&QPlainTextEdit::textChanged,this,sync ) ;
 
-			new Watch( this,{ QEvent::LanguageChange },sync ) ;
+			new Watch( this,{ QEvent::LanguageChange },[ this ](){
+
+				m_copy->setToolTip( QObject::tr( "Copy error" ) ) ;
+				m_copy->setAccessibleName( QObject::tr( "Copy error" ) ) ;
+
+				this->sync() ;
+			} ) ;
+
+			m_copy->setToolTip( QObject::tr( "Copy error" ) ) ;
+			m_copy->setAccessibleName( QObject::tr( "Copy error" ) ) ;
+
+			QObject::connect( &m_url,&QLineEdit::textChanged,this,sync ) ;
 			new Watch( &m_cancel,{ QEvent::EnabledChange },sync ) ;
 			new Watch( &m_download,{ QEvent::EnabledChange },sync ) ;
 			new Watch( &m_table,{ QEvent::ShowToParent,QEvent::HideToParent },sync ) ;
@@ -270,6 +309,13 @@ namespace
 
 			m_folder->setVisible( m_started && state == 2 && !showTable ) ;
 
+			m_copy->setVisible( m_started && state == 1 && !showTable ) ;
+
+			m_retry->setVisible( m_started && ( state == 1 || state == 3 ) && !showTable &&
+					     m_download.isEnabled() && !m_url.text().trimmed().isEmpty() ) ;
+
+			reportBasicProgress( busy && m_started,running ? s.percent : -1 ) ;
+
 			this->elide() ;
 		}
 		void elide()
@@ -279,6 +325,7 @@ namespace
 		}
 		QPlainTextEdit& m_log ;
 		QPushButton& m_cancel ;
+		QLineEdit& m_url ;
 		QPushButton& m_download ;
 		QTableWidget& m_table ;
 		QWidget * m_hero ;
@@ -286,6 +333,8 @@ namespace
 		QLabel * m_text ;
 		QLabel * m_percent ;
 		QPushButton * m_folder ;
+		QPushButton * m_copy ;
+		QPushButton * m_retry ;
 		Ease * m_busy ;
 		Ease * m_pop ;
 		Progress * m_bar ;
@@ -357,6 +406,13 @@ void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFo
 	h->addWidget( art ) ;
 	h->addSpacing( 12 ) ;
 	h->addWidget( steps ) ;
+
+	auto tip = caption( QObject::tr( "Press F1 to see the keyboard shortcuts" ),hero ) ;
+
+	tip->setAlignment( Qt::AlignCenter ) ;
+
+	h->addSpacing( 2 ) ;
+	h->addWidget( tip ) ;
 	h->addStretch() ;
 
 	styleTable( ui.bdTableWidgetList,44 ) ;

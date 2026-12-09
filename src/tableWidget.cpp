@@ -688,7 +688,8 @@ QString tableWidget::completeProgress( int firstRow )
 
 	auto m = QString::number( z ) + "/" + QString::number( rowCount ) ;
 
-	auto a = m + "(" + QString::number( z * 100 / rowCount ) + "%)" ;
+	// No rows left after a removal: nothing to divide by
+	auto a = m + "(" + QString::number( rowCount ? z * 100 / rowCount : 100 ) + "%)" ;
 	auto b = QString::number( running ) ;
 	auto c = QString::number( notStarted ) ;
 	auto d = QString::number( completed ) ;

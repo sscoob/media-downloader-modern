@@ -166,6 +166,7 @@ QLabel[modern="brand"] { font-size: 14px; font-weight: 600; }
 QLabel[modern="section"] { font-size: 15px; font-weight: 600; }
 QLabel[modern="caption"] { color: @muted; }
 QLabel[modern="error"] { color: @danger; }
+QLabel[modern="key"] { background: @field; border: 1px solid @border; border-bottom-width: 2px; border-radius: 7px; padding: 3px 10px; font-weight: 600; }
 
 QLineEdit, QComboBox, QPlainTextEdit, QTextEdit {
 	background: @field; color: @text; border: 1px solid @border; border-radius: 10px;

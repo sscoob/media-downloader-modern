@@ -37,12 +37,19 @@ namespace
 		return m ;
 	}
 
-	QHBoxLayout * header( const QString& title,QWidget * page,const QList< QWidget * >& buttons )
+	QHBoxLayout * header( const QString& title,QWidget * page,QTableWidget * table,const QList< QWidget * >& buttons )
 	{
 		auto m = new QHBoxLayout() ;
 
 		m->setSpacing( 8 ) ;
-		m->addWidget( heading( title,page ),1 ) ;
+
+		auto titles = new QVBoxLayout() ;
+
+		titles->setSpacing( 2 ) ;
+		titles->addWidget( heading( title,page ) ) ;
+		titles->addWidget( listSummary( table,page ) ) ;
+
+		m->addLayout( titles,1 ) ;
 
 		for( auto it : buttons ){
 
@@ -99,7 +106,7 @@ void buildBatchPage( Ui::MainWindow& ui )
 	emptyState( ui.tableWidgetBD,"list-plus",QObject::tr( "Your list is empty" ),
 		    QObject::tr( "Add links above. Right click here for more actions." ) ) ;
 
-	m->addLayout( header( QObject::tr( "Download many at once" ),page,{ ui.pbBDCancel,ui.pbBDDownload } ) ) ;
+	m->addLayout( header( QObject::tr( "Download many at once" ),page,ui.tableWidgetBD,{ ui.pbBDCancel,ui.pbBDDownload } ) ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
@@ -122,10 +129,14 @@ void buildBatchPage( Ui::MainWindow& ui )
 	frame->addWidget( ui.TableWidgetBatchDownloaderList,1 ) ;
 	frame->addLayout( buttonRow( { ui.pbCancelBatchDownloder,ui.pbBatchDownloaderSet } ) ) ;
 
-	fullPageOverlay( page,ui.BDFrame ) ;
+	closeOnEscape( fullPageOverlay( page,ui.BDFrame ),ui.pbCancelBatchDownloder ) ;
 
 	// Rename and time interval dialogs share one backdrop and their buttons
-	auto d = new QVBoxLayout( overlay( page,ui.labelWidgetOverMainTable ) ) ;
+	auto dialog = overlay( page,ui.labelWidgetOverMainTable ) ;
+
+	closeOnEscape( dialog,ui.pbCancelSetTimeInterval ) ;
+
+	auto d = new QVBoxLayout( dialog ) ;
 
 	d->setContentsMargins( 24,22,24,22 ) ;
 	d->setSpacing( 12 ) ;
@@ -216,7 +227,7 @@ void buildPlaylistPage( Ui::MainWindow& ui )
 	emptyState( ui.tableWidgetPl,"list-video",QObject::tr( "No playlist loaded" ),
 		    QObject::tr( "Paste a link above and press Load playlist." ) ) ;
 
-	m->addLayout( header( QObject::tr( "Download a playlist" ),page,{ ui.pbPLChangeTableSize,ui.pbPLCancel,ui.pbPLDownload } ) ) ;
+	m->addLayout( header( QObject::tr( "Download a playlist" ),page,ui.tableWidgetPl,{ ui.pbPLChangeTableSize,ui.pbPLCancel,ui.pbPLDownload } ) ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
@@ -245,6 +256,6 @@ void buildPlaylistPage( Ui::MainWindow& ui )
 	s->addWidget( formRow( parent,ui.labelPlSubscriptionListOptions,{ ui.lineEditPlSubscriptionGetListOptions } ) ) ;
 	s->addLayout( buttonRow( { ui.pbPlSubscriptionDone,ui.pbPlSubscriptionAdd } ) ) ;
 
-	fullPageOverlay( page,parent ) ;
+	closeOnEscape( fullPageOverlay( page,parent ),ui.pbPlSubscriptionDone ) ;
 }
 }

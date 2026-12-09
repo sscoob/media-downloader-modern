@@ -69,6 +69,31 @@ namespace modern
 
 	// One line rows for every other table. "leading" lines up the second column instead of centering it.
 	void installPlainRows( QTableWidget *,bool leading = false ) ;
+
+	// The last "12.5%" in a progress line, below zero when there is none
+	double progressIn( const QString& ) ;
+
+	// The text as a web link, or empty when it is not one
+	QString webLink( const QString& ) ;
+
+	// A short message that floats over the bottom of the window for a moment
+	void toast( const QString& ) ;
+
+	// Escape clicks "button" while "container" is on screen
+	void closeOnEscape( QWidget * container,QAbstractButton * button ) ;
+
+	// "3 of 8 done · 2 downloading" for a batch or playlist table, hidden while it is empty
+	QLabel * listSummary( QTableWidget *,QWidget * parent ) ;
+
+	// The basic downloader reports here, for the taskbar button
+	void reportBasicProgress( bool busy,double percent ) ;
+
+	// Shortcuts, taskbar progress, mouse back button. Call once, after the pages are built.
+	void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTableWidget * playlist,
+			    const QList< QLineEdit * >& links,const QList< QAbstractButton * >& adds ) ;
+
+	// Search box that hides the library rows that do not match
+	QLineEdit * tableFilter( QTableWidget *,int column,QWidget * parent ) ;
 }
 
 #endif

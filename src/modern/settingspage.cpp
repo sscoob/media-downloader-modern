@@ -10,6 +10,10 @@
 #include "ui_mainwindow.h"
 
 #include <QCheckBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QShortcut>
+#include <QUrl>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QListWidget>
@@ -172,9 +176,11 @@ void table(QVBoxLayout *box, QTableWidget *widget)
     box->addWidget(widget, 1);
 }
 
-QVBoxLayout *dialog(QWidget *page, QWidget *trigger)
+QVBoxLayout *dialog(QWidget *page, QWidget *trigger, QAbstractButton *cancel)
 {
-    auto *m = new QVBoxLayout(modern::overlay(page, trigger));
+    auto *card = modern::overlay(page, trigger);
+    modern::closeOnEscape(card, cancel);
+    auto *m = new QVBoxLayout(card);
     m->setContentsMargins(24, 22, 24, 22);
     m->setSpacing(14);
     return m;
@@ -228,6 +234,15 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     setRole(u.pbConfigureDownloadPath, Role::Icon, "folder-open");
     setRole(u.pbConfigureSetPathToCookieFile, Role::Icon, "cookie");
     setRole(u.pbConfigureSave, Role::Primary, "save");
+    QObject::connect(u.pbConfigureSave, &QPushButton::clicked, u.pbConfigureSave, []() {
+        toast(QObject::tr("Settings saved"));
+    });
+    // Ctrl+S saves while Settings is on screen
+    auto *save = new QShortcut(QKeySequence::Save, u.tabConfigure);
+    QObject::connect(save, &QShortcut::activated, u.pbConfigureSave, [&u]() {
+        if (u.pbConfigureSave->isEnabled())
+            u.pbConfigureSave->click();
+    });
 
     auto *general = scrollPage(u.tabWidgetConfigureGeneralOptions);
     auto *box = group(general, QObject::tr("Downloads"));
@@ -239,7 +254,18 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     relabel(u.cbAutoSaveNotDownloadedMedia, "Auto Save List Of Not Downloaded Media", QObject::tr("Remember unfinished downloads"));
     relabel(u.cbAutoHideDownloadCompleted, "Auto Hide Downloads When Completed", QObject::tr("Hide finished downloads"));
     relabel(u.cbUseArchiveFile, "Use Internal Archive File", QObject::tr("Skip things that were downloaded before"));
-    setting(box, u.labelConfigureDownloadPath, QString(), {u.lineEditConfigureDownloadPath, u.pbConfigureDownloadPath});
+    // Opens what the box says, also before it was saved
+    auto *openPath = new QPushButton(QObject::tr("Open"), box->parentWidget());
+    setRole(openPath, Role::Ghost);
+    openPath->setToolTip(QObject::tr("Open this folder"));
+    QObject::connect(openPath, &QPushButton::clicked, openPath, [&u]() {
+        const auto path = u.lineEditConfigureDownloadPath->text().trimmed();
+        if (!path.isEmpty() && QDir(path).exists())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        else
+            toast(QObject::tr("This folder does not exist yet"));
+    });
+    setting(box, u.labelConfigureDownloadPath, QString(), {u.lineEditConfigureDownloadPath, u.pbConfigureDownloadPath, openPath});
     setting(box, u.labelMaximumConcurrentDownloads, QString(), {u.lineEditConfigureMaximuConcurrentDownloads});
     box->addWidget(u.cbConfigureShowMetaDataInBatchDownloader);
     box->addWidget(u.cbconfigureAutoDownload);
@@ -342,13 +368,15 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     box->addWidget(u.labelUIScale);
     buttons(box, {u.pbConfigureScaleReset, u.pbConfigureScaleDown, u.pbConfigureScaleUp});
 
-    auto *edit = dialog(u.EngineDefaultOptions, u.labelEditConfigOptions);
+    auto *edit = dialog(u.EngineDefaultOptions, u.labelEditConfigOptions, u.pbConfigureSaveEditOptionCancel);
     setRole(u.pbConfigureSaveEditOption, Role::Primary);
+    setRole(u.pbConfigureSaveEditOptionCancel, Role::Secondary);
     edit->addWidget(u.textEditConfigureEditOption);
     buttons(edit, {u.pbConfigureSaveEditOptionCancel, u.pbConfigureSaveEditOption});
 
-    auto *reset = dialog(u.tabPresetOptions, u.labelBaseConfirmResetPreset);
+    auto *reset = dialog(u.tabPresetOptions, u.labelBaseConfirmResetPreset, u.pbConfigureConfirmResetNo);
     setRole(u.pbConfigureConfirmResetYes, Role::Primary);
+    setRole(u.pbConfigureConfirmResetNo, Role::Secondary);
     u.labelBaseConfirmResetPresetText->setAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     u.labelBaseConfirmResetPresetText->setWordWrap(true);
     reset->addWidget(u.labelBaseConfirmResetPresetText);

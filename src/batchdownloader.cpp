@@ -2212,7 +2212,11 @@ int batchdownloader::addItemUi( const QPixmap& pixmap,
 
 	ui.lineEditBDUrl->clear() ;
 
-	ui.lineEditBDUrl->setFocus() ;
+	// Items also arrive while another page is open: never take the focus from there
+	if( ui.lineEditBDUrl->isVisible() ){
+
+		ui.lineEditBDUrl->setFocus() ;
+	}
 
 	return row ;
 }
@@ -2625,7 +2629,10 @@ void batchdownloader::showList( batchdownloader::listType listType,
 		{
 			m_parent.enableAll() ;
 
-			m_parent.m_ui.lineEditBDUrl->setFocus() ;
+			if( m_parent.m_ui.lineEditBDUrl->isVisible() ){
+
+				m_parent.m_ui.lineEditBDUrl->setFocus() ;
+			}
 
 			this->list( st,m_listData ) ;
 		}

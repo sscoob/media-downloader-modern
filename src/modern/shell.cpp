@@ -276,12 +276,15 @@ namespace
 		}
 		bool eventFilter( QObject *,QEvent * e ) override
 		{
-			if( e->type() == QEvent::DragEnter || e->type() == QEvent::Drop ){
+			// Every move over a child is asked again, else the drop is refused there
+			if( e->type() == QEvent::DragEnter || e->type() == QEvent::DragMove || e->type() == QEvent::Drop ){
 
 				auto d    = static_cast< QDropEvent * >( e ) ;
 				auto link = this->link( *d->mimeData() ) ;
 
-				if( link.isEmpty() || !this->edit()->isEnabled() ){
+				auto target = this->target() ;
+
+				if( link.isEmpty() || !target->isEnabled() || target->isHidden() ){
 
 					return false ;
 				}
@@ -302,13 +305,16 @@ namespace
 	private:
 		QString link( const QMimeData& m ) const
 		{
-			auto text = m.hasUrls() && !m.urls().isEmpty() ? m.urls().first().toString() : m.text().trimmed() ;
+			auto text = m.hasUrls() && !m.urls().isEmpty() ? m.urls().first().toString() : m.text() ;
 
-			QUrl url( text,QUrl::StrictMode ) ;
+			return webLink( text ) ;
+		}
+		// The link box a drop goes to, pages without one use the first page
+		QLineEdit * target() const
+		{
+			auto page = m_ui.tabWidget->currentIndex() ;
 
-			auto web = url.scheme() == "http" || url.scheme() == "https" ;
-
-			return web && url.isValid() && !url.host().isEmpty() ? text : QString() ;
+			return page > 2 ? m_ui.lineEditURL : this->edit() ;
 		}
 		QLineEdit * edit() const
 		{
@@ -389,6 +395,10 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const std::function< void()
 
 	new Drop( window,ui ) ;
 
+	installExtras( window,ui.tabWidget,ui.tableWidgetBD,ui.tableWidgetPl,
+		       { ui.lineEditURL,ui.lineEditBDUrl,ui.lineEditPLUrl },
+		       { nullptr,ui.pbBDAdd,nullptr } ) ;
+
 	revealPages( ui.tabWidget ) ;
 	revealPages( ui.tabWidgetConfigure ) ;
 
@@ -420,6 +430,12 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const std::function< void()
 	} ) ;
 
 	paintTitleBar( window ) ;
+
+#ifdef MODERN_SNAPSHOTS
+	void startSnapshots( QWidget * ) ;
+
+	startSnapshots( window ) ;
+#endif
 }
 
 void retranslateShell()
