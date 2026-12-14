@@ -339,6 +339,13 @@ void batchdownloader::keyPressed( utility::mainWindowKeyCombo m )
 
 			m_ui.pbBDDownload->click() ;
 		}
+	}else if( m == utility::mainWindowKeyCombo::CTRL_D ){
+
+		if( m_table.noneAreRunning() ){
+
+			m_table.removeAllSelected() ;
+			m_ui.pbBDDownload->setEnabled( m_table.rowCount() > 0 ) ;
+		}
 	}else{
 		utility::keyPressed( m_table,m ) ;
 	}
@@ -556,9 +563,17 @@ void batchdownloader::showCustomContext()
 
 		connect( ac,&QAction::triggered,[ &engine,this,forceDownload ](){
 
+			size_t started = 0 ;
+			auto limit = m_settings.maxConcurrentDownloads() ;
+
 			for( int row = 0 ; row < m_table.rowCount() ; row++ ){
 
 				const auto& e = m_table.runningState( row ) ;
+
+				if( reportFinished::finishedStatus::running( e ) ){
+
+					continue ;
+				}
 
 				auto visible     = m_table.rowIsVisible( row ) ;
 				auto highlighted = m_table.rowIsSelected( row ) ;
@@ -567,7 +582,11 @@ void batchdownloader::showCustomContext()
 
 				if( visible && highlighted && ( !m || forceDownload ) ){
 
-					this->downloadSingle( engine,row ) ;
+					if( started < limit ){
+
+						this->downloadSingle( engine,row ) ;
+						started++ ;
+					}
 				}
 			}			
 		} ) ;
@@ -686,6 +705,80 @@ void batchdownloader::tabExited()
 
 void batchdownloader::exiting()
 {
+	m_terminator.terminateAll( m_table.get() ) ;
+}
+
+bool batchdownloader::hasRunning()
+{
+	return !m_table.noneAreRunning() ;
+}
+
+int batchdownloader::retryFailed()
+{
+	const auto& eng = this->defaultEngine() ;
+	std::vector< int > failed ;
+	bool hasNotStarted = false ;
+
+	for( int row = 0 ; row < m_table.rowCount() ; row++ ){
+
+		const auto& state = m_table.runningState( row ) ;
+
+		if( reportFinished::finishedStatus::finishedWithError( state ) ||
+		    reportFinished::finishedStatus::finishedCancelled( state ) ){
+
+			failed.emplace_back( row ) ;
+
+		}else if( reportFinished::finishedStatus::notStarted( state ) ){
+
+			hasNotStarted = true ;
+		}
+	}
+
+	if( failed.empty() ){
+
+		return 0 ;
+	}
+
+	auto limit = m_settings.maxConcurrentDownloads() ;
+	auto count = std::min( limit,failed.size() ) ;
+
+	for( size_t i = 0 ; i < count ; i++ ){
+
+		int row = failed[ i ] ;
+		const auto& resolved = utility::resolveEngine( m_table,eng,m_ctx.Engines(),row ) ;
+
+		if( !hasNotStarted ){
+
+			this->downloadRecursively( resolved,row ) ;
+		}else{
+			this->downloadSingle( resolved,row ) ;
+		}
+	}
+
+	return static_cast< int >( failed.size() ) ;
+}
+
+int batchdownloader::clearFinished()
+{
+	if( !m_table.noneAreRunning() ){
+
+		return 0 ;
+	}
+
+	int removed = 0 ;
+
+	for( int row = m_table.rowCount() - 1 ; row >= 0 ; row-- ){
+
+		if( m_table.finishedWithSuccess( row ) ){
+
+			m_table.removeRow( row ) ;
+			removed++ ;
+		}
+	}
+
+	m_ui.pbBDDownload->setEnabled( m_table.rowCount() > 0 ) ;
+
+	return removed ;
 }
 
 void batchdownloader::saveData()
@@ -776,7 +869,7 @@ void batchdownloader::downloadOrShowThumbnail( ItemEntries entries,
 
 		if( fromInitEvent ){
 
-			if( entries.hasNext() ){
+			while( entries.hasNext() ){
 
 				const auto& m = entries.next() ;
 
@@ -784,13 +877,14 @@ void batchdownloader::downloadOrShowThumbnail( ItemEntries entries,
 
 				if( row == -1 ){
 
-					this->addItemUiSlot( entries.move() ) ;
+					row = this->addItemUi( m_defaultVideoThumbnail,-1,false,m.url ) ;
+				}
 
-				}else if( opts.autoDownload() ){
+				if( opts.autoDownload() ){
 
 					this->downloadItem( entries.engine(),row ) ;
 
-				}else if( opts.showMetaData() ){
+				}else if( opts.showMetaData() && entries.engine().canShowMetaData() ){
 
 					this->updateMetaData( m.url,row ) ;
 				}
@@ -921,7 +1015,7 @@ void batchdownloader::setThumbnail( const std::vector< QByteArray >& fileNames,
 		}
 		void fg( const QPixmap& pixmap )
 		{
-			if( !pixmap.isNull() ){
+			if( !pixmap.isNull() && m_row >= 0 && m_row < m_parent.m_table.rowCount() ){
 
 				auto label = new QLabel() ;
 
@@ -1778,6 +1872,11 @@ QString batchdownloader::setSubtitleString( const QJsonObject& obj,const QString
 {
 	auto type = obj.value( "type" ).toString() ;
 
+	if( type.isEmpty() ){
+
+		type = obj.value( "extension" ).toString() ;
+	}
+
 	if( type == "automatic_captions" ){
 
 		return "ac: " + m ;
@@ -1988,19 +2087,22 @@ void batchdownloader::tableItemDoubleClicked( QTableWidgetItem& item )
 
 		auto crow = m_table.currentRow() ;
 
-		if( m_listType == batchdownloader::listType::SUBTITLES ){
+		if( crow >= 0 && crow < m_table.rowCount() ){
 
-			auto u = tableWidget::type::subtitleOption ;
+			if( m_listType == batchdownloader::listType::SUBTITLES ){
 
-			auto obj = m_tableWidgetBDList.stuffAt( row ) ;
+				auto u = tableWidget::type::subtitleOption ;
 
-			m = this->setSubtitleString( obj,m ) ;
+				auto obj = m_tableWidgetBDList.stuffAt( row ) ;
 
-			m_table.setDownloadingOptions( u,crow,m ) ;
-		}else{
-			auto u = tableWidget::type::DownloadOptions ;
+				m = this->setSubtitleString( obj,m ) ;
 
-			m_table.setDownloadingOptions( u,crow,m ) ;
+				m_table.setDownloadingOptions( u,crow,m ) ;
+			}else{
+				auto u = tableWidget::type::DownloadOptions ;
+
+				m_table.setDownloadingOptions( u,crow,m ) ;
+			}
 		}
 	}
 
@@ -2034,9 +2136,20 @@ void batchdownloader::batchDownloaderSet()
 	}else{
 		auto crow = m_table.currentRow() ;
 
+		if( crow < 0 || crow >= m_table.rowCount() ){
+
+			m_ui.BDFrame->hide() ;
+			return ;
+		}
+
 		if( m_listType == batchdownloader::listType::SUBTITLES ){
 
 			auto row = m_tableWidgetBDList.currentRow() ;
+
+			if( row < 0 || row >= m_tableWidgetBDList.rowCount() ){
+
+				return ;
+			}
 
 			auto m = m_tableWidgetBDList.item( row,0 ).text() ;
 
@@ -3201,15 +3314,20 @@ batchdownloader::subtitlesTimer::subtitlesTimer( tableMiniWidget< QJsonObject,5 
 {
 	connect( &m_timer,&QTimer::timeout,[ this ](){
 
+		if( m_table.rowCount() == 0 ){
+
+			return ;
+		}
+
 		auto m = util::split( m_banner.text(),'\n' ) ;
 
 		if( m.size() == 2 ){
 
 			auto s = m[ 1 ] + "\n" + m[ 0 ] ;
 
-			m_table.item( 0,3 ).setText( s + "\n" ) ;
+			m_table.item( 0,4 ).setText( s + "\n" ) ;
 		}else{
-			m_table.item( 0,3 ).setText( "\n" + m_banner.text() ) ;
+			m_table.item( 0,4 ).setText( "\n" + m_banner.text() ) ;
 		}
 	} ) ;
 }

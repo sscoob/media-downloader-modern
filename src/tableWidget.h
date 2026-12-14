@@ -211,7 +211,7 @@ public:
 			playlist_id( media.playlist_id() ),
 			playlist_title( media.playlist_title() ),
 			playlist_uploader( media.playlist_uploader() ),
-			playlist_uploader_id( media.playlist_id() ),
+			playlist_uploader_id( media.playlist_uploader_id() ),
 			n_entries( media.n_entries() ),
 			mediaProperties( media.formats() ),
 			uiJson( media.uiJson() ),
@@ -251,6 +251,7 @@ public:
 		bool banner = false ;
 		bool showFirst = false ;
 		bool runningRecursively = false ;
+		bool retriedShortName = false ;
 		int id = -1 ;
 	} ;
 	template< typename Function >
@@ -288,6 +289,11 @@ public:
 	void setRetryOutputTemplate( size_t s,const QString& m )
 	{
 		m_items[ s ].retryOutputTemplate = m ;
+		m_items[ s ].retriedShortName = true ;
+	}
+	bool retriedShortName( size_t s ) const
+	{
+		return s < m_items.size() && m_items[ s ].retriedShortName ;
 	}
 	void setConcurrentId( size_t s,int id )
 	{
@@ -505,7 +511,14 @@ public:
 	}
 	bool isSelected( int row ) const
 	{
-		return m_table.item( row,m_table.columnCount() - 1 )->isSelected() ;
+		if( row < 0 || row >= m_table.rowCount() || m_table.isRowHidden( row ) ){
+
+			return false ;
+		}
+
+		auto item = m_table.item( row,m_table.columnCount() - 1 ) ;
+
+		return item && item->isSelected() ;
 	}
 	std::vector< int > selectedRows() const
 	{
@@ -878,6 +891,11 @@ private:
 		m.addSeparator() ;
 
 		for( const auto& it : l ){
+
+			if( it.isEmpty() ){
+
+				continue ;
+			}
 
 			auto s = it ;
 			s[ 0 ] = s[ 0 ].toUpper() ;

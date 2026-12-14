@@ -85,7 +85,8 @@ namespace
 	} ;
 }
 
-QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,const QList< QWidget * >& trailing )
+QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,const QList< QWidget * >& trailing,
+		   const std::function< void( const QString& ) >& openInPlaylist )
 {
 	auto field = new Field( parent ) ;
 
@@ -96,7 +97,12 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 
 	auto link = new QLabel( field ) ;
 
-	link->setPixmap( pixmap( "link",tokens().muted,18 ) ) ;
+	auto updateIcons = [ link ](){
+
+		link->setPixmap( pixmap( "link",tokens().muted,18 ) ) ;
+	} ;
+
+	updateIcons() ;
 
 	url->setProperty( "modern","bare" ) ;
 	url->setPlaceholderText( placeholder ) ;
@@ -116,9 +122,41 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 
 	m->addWidget( suggest ) ;
 
+	// Offers to switch to the Playlist page when a playlist or channel link is pasted on Download
+	QPushButton * playlistChip = nullptr ;
+
+	if( openInPlaylist ){
+
+		playlistChip = new QPushButton( QObject::tr( "Open in Playlist" ),field ) ;
+		playlistChip->setProperty( "modern","chip" ) ;
+		playlistChip->setCursor( Qt::PointingHandCursor ) ;
+		playlistChip->setFocusPolicy( Qt::TabFocus ) ;
+		playlistChip->setSizePolicy( QSizePolicy::Maximum,QSizePolicy::Fixed ) ;
+		playlistChip->hide() ;
+
+		QObject::connect( playlistChip,&QPushButton::clicked,url,[ url,openInPlaylist ](){
+
+			auto clean = webLink( url->text() ) ;
+
+			if( !clean.isEmpty() ){
+
+				url->clear() ;
+				openInPlaylist( clean ) ;
+			}
+		} ) ;
+
+		m->addWidget( playlistChip ) ;
+	}
+
 	auto clear = url->addAction( icon( "x",tokens().muted ),QLineEdit::TrailingPosition ) ;
 
 	clear->setVisible( false ) ;
+
+	onThemeChanged( field,[ updateIcons,clear ](){
+
+		updateIcons() ;
+		clear->setIcon( icon( "x",tokens().muted ) ) ;
+	} ) ;
 
 	auto syncClear = [ clear,url ](){
 
@@ -135,11 +173,20 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 	// A link that was in the box once is not offered again
 	auto used = std::make_shared< QString >() ;
 
-	auto syncSuggest = [ suggest,url,field,used ](){
+	auto syncSuggest = [ suggest,playlistChip,url,field,used ](){
+
+		auto current = webLink( url->text() ) ;
+
+		if( playlistChip ){
+
+			auto showPl = !current.isEmpty() && isPlaylistLink( current ) && url->isEnabled() && field->width() > 500 ;
+
+			playlistChip->setVisible( showPl ) ;
+		}
 
 		auto link = url->text().isEmpty() && url->isEnabled() ? webLink( QApplication::clipboard()->text() ) : QString() ;
 
-		auto show = !link.isEmpty() && link != *used && field->width() > 700 ;
+		auto show = !link.isEmpty() && link != *used && field->width() > 460 ;
 
 		if( show ){
 
@@ -152,7 +199,8 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 				shortLink += "?" + u.query() ;
 			}
 
-			auto text = QObject::tr( "Paste %1" ).arg( suggest->fontMetrics().elidedText( shortLink,Qt::ElideRight,180 ) ) ;
+			auto maxW = qBound( 90,field->width() - 420,190 ) ;
+			auto text = QObject::tr( "Paste %1" ).arg( suggest->fontMetrics().elidedText( shortLink,Qt::ElideRight,maxW ) ) ;
 
 			suggest->setText( text ) ;
 			suggest->setToolTip( link ) ;
@@ -177,13 +225,29 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 		url->end( false ) ;
 	} ) ;
 
-	QObject::connect( url,&QLineEdit::textChanged,field,[ syncClear,syncSuggest,used ]( const QString& text ){
+	auto unwrapping = std::make_shared< bool >( false ) ;
+
+	QObject::connect( url,&QLineEdit::textChanged,field,[ url,syncClear,syncSuggest,used,unwrapping ]( const QString& text ){
+
+		if( *unwrapping ){
+
+			return ;
+		}
 
 		auto link = webLink( text ) ;
 
 		if( !link.isEmpty() ){
 
 			*used = link ;
+
+			// Automatically unwrap links copied with surrounding quotes or brackets
+			if( link != text.trimmed() ){
+
+				*unwrapping = true ;
+				url->setText( link ) ;
+				url->end( false ) ;
+				*unwrapping = false ;
+			}
 		}
 
 		syncClear() ;
@@ -387,8 +451,9 @@ namespace
 	{
 	public:
 		EmptyState( QTableWidget * t,const QString& iconName,const QString& title,const QString& text ) :
-			QWidget( t->viewport() ),m_table( t )
+			QWidget( t->viewport() ),m_table( t ),m_iconName( iconName ),m_emptyTitle( title ),m_emptyText( text )
 		{
+			this->setObjectName( "modernEmptyState" ) ;
 			this->setAttribute( Qt::WA_TransparentForMouseEvents ) ;
 
 			auto m = new QVBoxLayout( this ) ;
@@ -396,25 +461,25 @@ namespace
 			m->setSpacing( 6 ) ;
 			m->addStretch() ;
 
-			auto image = new QLabel( this ) ;
+			m_image = new QLabel( this ) ;
+			m_image->setAlignment( Qt::AlignCenter ) ;
 
-			image->setPixmap( pixmap( iconName,tokens().muted,40 ) ) ;
-			image->setAlignment( Qt::AlignCenter ) ;
+			m_title = new QLabel( title,this ) ;
+			m_title->setProperty( "modern","section" ) ;
+			m_title->setAlignment( Qt::AlignCenter ) ;
 
-			auto a = new QLabel( title,this ) ;
+			m_text = caption( text,this ) ;
+			m_text->setAlignment( Qt::AlignCenter ) ;
 
-			a->setProperty( "modern","section" ) ;
-			a->setAlignment( Qt::AlignCenter ) ;
-
-			auto b = caption( text,this ) ;
-
-			b->setAlignment( Qt::AlignCenter ) ;
-
-			m->addWidget( image ) ;
+			m->addWidget( m_image ) ;
 			m->addSpacing( 6 ) ;
-			m->addWidget( a ) ;
-			m->addWidget( b ) ;
+			m->addWidget( m_title ) ;
+			m->addWidget( m_text ) ;
 			m->addStretch() ;
+
+			this->updateIcon() ;
+
+			onThemeChanged( this,[ this ](){ this->updateIcon() ; } ) ;
 
 			auto sync = [ this ](){ this->sync() ; } ;
 
@@ -423,13 +488,41 @@ namespace
 			QObject::connect( t->model(),&QAbstractItemModel::modelReset,this,sync ) ;
 
 			new Watch( t->viewport(),{ QEvent::Resize },sync ) ;
+			new Watch( this,{ QEvent::LanguageChange },sync ) ;
 
 			this->sync() ;
 		}
-	private:
 		void sync()
 		{
-			auto empty = m_table->rowCount() == 0 ;
+			auto total = m_table->rowCount() ;
+			int shown = 0 ;
+
+			for( int i = 0 ; i < total ; i++ ){
+
+				if( !m_table->isRowHidden( i ) ){
+
+					shown++ ;
+					break ;
+				}
+			}
+
+			auto empty = shown == 0 ;
+			auto filtered = total > 0 && shown == 0 ;
+
+			if( filtered != m_filtered ){
+
+				m_filtered = filtered ;
+				this->updateIcon() ;
+			}
+
+			if( filtered ){
+
+				m_title->setText( QObject::tr( "No matching files" ) ) ;
+				m_text->setText( QObject::tr( "Press Esc to clear the search." ) ) ;
+			}else{
+				m_title->setText( m_emptyTitle ) ;
+				m_text->setText( m_emptyText ) ;
+			}
 
 			this->setGeometry( m_table->viewport()->rect() ) ;
 
@@ -442,12 +535,37 @@ namespace
 				this->setVisible( empty ) ;
 			}
 		}
+	private:
+		void updateIcon()
+		{
+			m_image->setPixmap( pixmap( m_filtered ? "search" : m_iconName,tokens().muted,40 ) ) ;
+		}
 		QTableWidget * m_table ;
+		QString m_iconName ;
+		QString m_emptyTitle ;
+		QString m_emptyText ;
+		QLabel * m_image ;
+		QLabel * m_title ;
+		QLabel * m_text ;
+		bool m_filtered = false ;
 	} ;
 }
 
 void emptyState( QTableWidget * t,const QString& iconName,const QString& title,const QString& text )
 {
 	new EmptyState( t,iconName,title,text ) ;
+}
+
+void refreshEmptyState( QTableWidget * t )
+{
+	if( !t ){
+
+		return ;
+	}
+
+	if( auto w = t->viewport()->findChild< QWidget * >( "modernEmptyState",Qt::FindDirectChildrenOnly ) ){
+
+		static_cast< EmptyState * >( w )->sync() ;
+	}
 }
 }

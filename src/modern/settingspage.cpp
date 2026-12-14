@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QIntValidator>
 #include <QShortcut>
 #include <QUrl>
 #include <QComboBox>
@@ -189,7 +190,6 @@ QVBoxLayout *dialog(QWidget *page, QWidget *trigger, QAbstractButton *cancel)
 
 void modern::buildSettingsPage(Ui::MainWindow &u)
 {
-    const auto &t = tokens();
     auto *outer = pageLayout(u.tabConfigure);
     auto *top = new QHBoxLayout;
     top->addWidget(heading(QObject::tr("Settings"), u.tabConfigure), 1);
@@ -201,12 +201,21 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     body->setSpacing(20);
     auto *tabs = u.tabWidgetConfigure;
     auto *nav = new SectionList(u.tabConfigure);
-    nav->setStyleSheet(QStringLiteral(
-        "QListWidget { background: transparent; border: 0; }"
-        "QListWidget::item { padding: 10px 12px; border-radius: 10px; color: %2; }"
-        "QListWidget::item:hover { color: %1; }"
-        "QListWidget::item:selected { background: transparent; color: %1; }")
-        .arg(t.text.name(), t.muted.name()));
+    auto styleNav = [nav]() {
+        const auto &cur = tokens();
+        nav->setStyleSheet(QStringLiteral(
+            "QListWidget { background: transparent; border: 0; }"
+            "QListWidget::item { padding: 10px 12px; border-radius: 10px; color: %2; }"
+            "QListWidget::item:hover { color: %1; }"
+            "QListWidget::item:selected { background: transparent; color: %1; }")
+            .arg(cur.text.name(), cur.muted.name()));
+    };
+    styleNav();
+    onThemeChanged(nav, styleNav);
+    new Watch(nav, {QEvent::LanguageChange}, [nav]() {
+        nav->doItemsLayout();
+        nav->viewport()->update();
+    });
     nav->setFixedWidth(148);
     nav->setTextElideMode(Qt::ElideNone);
     nav->setWordWrap(true);
@@ -237,10 +246,11 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     QObject::connect(u.pbConfigureSave, &QPushButton::clicked, u.pbConfigureSave, []() {
         toast(QObject::tr("Settings saved"));
     });
-    // Ctrl+S saves while Settings is on screen
+    // Ctrl+S saves only while Settings is on screen
     auto *save = new QShortcut(QKeySequence::Save, u.tabConfigure);
+    save->setContext(Qt::WindowShortcut);
     QObject::connect(save, &QShortcut::activated, u.pbConfigureSave, [&u]() {
-        if (u.pbConfigureSave->isEnabled())
+        if (u.tabConfigure->isVisible() && u.pbConfigureSave->isEnabled() && !hasActiveOverlay(u.tabConfigure->window()))
             u.pbConfigureSave->click();
     });
 
@@ -266,6 +276,7 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
             toast(QObject::tr("This folder does not exist yet"));
     });
     setting(box, u.labelConfigureDownloadPath, QString(), {u.lineEditConfigureDownloadPath, u.pbConfigureDownloadPath, openPath});
+    u.lineEditConfigureMaximuConcurrentDownloads->setValidator(new QIntValidator(1, 32, u.lineEditConfigureMaximuConcurrentDownloads));
     setting(box, u.labelMaximumConcurrentDownloads, QString(), {u.lineEditConfigureMaximuConcurrentDownloads});
     box->addWidget(u.cbConfigureShowMetaDataInBatchDownloader);
     box->addWidget(u.cbconfigureAutoDownload);
@@ -277,7 +288,7 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     relabel(u.labelConfigureTheme, "Theme(Need A Restart)", QObject::tr("Theme"));
     relabel(u.labelConfigureLanguage, "Select Language", QObject::tr("Language"));
     relabel(u.cbShowTrayIcon, "Show Tray Icon", QObject::tr("Keep running in the system tray"));
-    setting(box, u.labelConfigureTheme, QObject::tr("Restart the app to see it"), {u.comboBoxConfigureDarkTheme, u.pbOpenThemeFolder});
+    setting(box, u.labelConfigureTheme, QObject::tr("Changes apply right away"), {u.comboBoxConfigureDarkTheme, u.pbOpenThemeFolder});
     setting(box, u.labelConfigureLanguage, QString(), {u.cbConfigureLanguage});
     auto *smooth = new QCheckBox(QObject::tr("Smooth animations"), box->parentWidget());
     smooth->setChecked(motionEnabled());

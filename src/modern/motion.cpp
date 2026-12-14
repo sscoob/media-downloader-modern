@@ -115,7 +115,10 @@ namespace
 		}
 		void add( Ease * e )
 		{
-			m_moving.append( e ) ;
+			if( !m_moving.contains( e ) ){
+
+				m_moving.append( e ) ;
+			}
 
 			if( !m_timer.isActive() ){
 
@@ -126,11 +129,12 @@ namespace
 		void remove( Ease * e )
 		{
 			// Never shrinks while tick() walks over it
-			auto i = m_moving.indexOf( e ) ;
+			for( int i = 0 ; i < m_moving.size() ; i++ ){
 
-			if( i >= 0 ){
+				if( m_moving[ i ] == e ){
 
-				m_moving[ i ] = nullptr ;
+					m_moving[ i ] = nullptr ;
+				}
 			}
 		}
 	private:

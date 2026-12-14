@@ -15,12 +15,18 @@
 #include <QHeaderView>
 #include <QImageReader>
 #include <QBuffer>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QVector>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
 namespace modern
 {
@@ -36,6 +42,15 @@ namespace
 	} ;
 
 	QVector< Relabel > g_relabels ;
+
+	struct ThemeListener
+	{
+		QPointer< QObject > owner ;
+		std::function< void() > callback ;
+	} ;
+
+	QVector< ThemeListener > g_themeListeners ;
+	QVector< QPointer< QWidget > > g_overlays ;
 
 	Tokens darkTokens()
 	{
@@ -361,6 +376,14 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 		{
 			m_dialog = e ;
 		}
+		void setCancelButton( QAbstractButton * b )
+		{
+			m_cancel = b ;
+		}
+		bool isOpen() const
+		{
+			return m_open ;
+		}
 		void open( bool e )
 		{
 			if( e == m_open ){
@@ -389,8 +412,23 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 		{
 			QPainter( this ).fillRect( this->rect(),QColor( 0,0,0,qRound( 150 * m_shade->value() ) ) ) ;
 		}
+		void mousePressEvent( QMouseEvent * e ) override
+		{
+			if( m_open && m_dialog && m_cancel && !m_dialog->geometry().contains( e->pos() ) ){
+
+				if( m_cancel->isVisible() && m_cancel->isEnabled() ){
+
+					m_cancel->click() ;
+					e->accept() ;
+					return ;
+				}
+			}
+
+			QFrame::mousePressEvent( e ) ;
+		}
 	private:
 		QFrame * m_dialog = nullptr ;
+		QPointer< QAbstractButton > m_cancel ;
 		Ease * m_shade ;
 		bool m_open = false ;
 	} ;
@@ -473,6 +511,116 @@ void applyTheme( QApplication& app,const QString& name,bool customized,const QSt
 		installed = true ;
 
 		installMotion( app ) ;
+	}
+}
+
+void onThemeChanged( QObject * owner,std::function< void() > callback )
+{
+	g_themeListeners.push_back( { owner,std::move( callback ) } ) ;
+}
+
+bool hasActiveOverlay( QWidget * window )
+{
+	for( int i = g_overlays.size() - 1 ; i >= 0 ; i-- ){
+
+		auto w = g_overlays[ i ] ;
+
+		if( !w ){
+
+			g_overlays.removeAt( i ) ;
+			continue ;
+		}
+
+		if( w->isVisible() && ( !window || w->window() == window ) ){
+
+			if( auto scrim = dynamic_cast< Scrim * >( w.data() ) ){
+
+				if( !scrim->isOpen() ){
+
+					continue ;
+				}
+			}
+
+			return true ;
+		}
+	}
+
+	return false ;
+}
+
+void setOverlayCancel( QWidget * dialog,QAbstractButton * button )
+{
+	if( !dialog ){
+
+		return ;
+	}
+
+	if( auto scrim = dynamic_cast< Scrim * >( dialog->parentWidget() ) ){
+
+		scrim->setCancelButton( button ) ;
+	}
+}
+
+void refreshTheme( QWidget * window )
+{
+	if( !window ){
+
+		return ;
+	}
+
+	// Re-tint all role-tagged buttons
+	for( auto b : window->findChildren< QAbstractButton * >() ){
+
+		auto iconName = b->property( "iconName" ).toString() ;
+		auto kind = b->property( "modern" ).toString() ;
+
+		if( !iconName.isEmpty() && !kind.isEmpty() && kind != "nav" ){
+
+			Role role = Role::Secondary ;
+
+			if( kind == "primary" ){ role = Role::Primary ; }
+			else if( kind == "ghost" ){ role = Role::Ghost ; }
+			else if( kind == "icon" ){ role = Role::Icon ; }
+			else if( kind == "danger" ){ role = Role::Danger ; }
+
+			setRole( b,role,iconName ) ;
+		}
+	}
+
+	// Notify registered theme-aware listeners
+	for( int i = g_themeListeners.size() - 1 ; i >= 0 ; i-- ){
+
+		if( !g_themeListeners[ i ].owner ){
+
+			g_themeListeners.removeAt( i ) ;
+			continue ;
+		}
+
+		g_themeListeners[ i ].callback() ;
+	}
+
+#ifdef Q_OS_WIN
+	auto hwnd = reinterpret_cast< HWND >( window->winId() ) ;
+
+	auto toRef = []( const QColor& c ){
+
+		return static_cast< COLORREF >( RGB( c.red(),c.green(),c.blue() ) ) ;
+	} ;
+
+	const BOOL dark        = g_tokens.dark ;
+	const COLORREF caption = toRef( g_tokens.sidebar ) ;
+	const COLORREF text    = toRef( g_tokens.text ) ;
+
+	DwmSetWindowAttribute( hwnd,20,&dark,sizeof( dark ) ) ;
+	DwmSetWindowAttribute( hwnd,35,&caption,sizeof( caption ) ) ;
+	DwmSetWindowAttribute( hwnd,36,&text,sizeof( text ) ) ;
+#endif
+
+	window->update() ;
+
+	for( auto w : window->findChildren< QWidget * >() ){
+
+		w->update() ;
 	}
 }
 
@@ -705,12 +853,16 @@ QFrame * fullPageOverlay( QWidget * page,QWidget * trigger )
 
 	new OverlaySync( sheet,page,trigger ) ;
 
+	g_overlays.push_back( sheet ) ;
+
 	return sheet ;
 }
 
 QFrame * overlay( QWidget * page,QWidget * trigger,int width )
 {
 	auto scrim = new Scrim( page ) ;
+
+	g_overlays.push_back( scrim ) ;
 
 	auto outer = new QVBoxLayout( scrim ) ;
 

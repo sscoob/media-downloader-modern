@@ -22,6 +22,7 @@ namespace
 	struct Status
 	{
 		QString text ;
+		QString metric ;
 		double percent = -1 ;
 		bool failed = false ;
 		bool cancelled = false ;
@@ -31,6 +32,8 @@ namespace
 	Status readLog( const QPlainTextEdit& log )
 	{
 		static const QRegularExpression percent( "(\\d{1,3}(?:\\.\\d+)?)\\s*%" ) ;
+		static const QRegularExpression speed( "(\\d+(?:\\.\\d+)?\\s*[KMGTP]?i?B/s)" ) ;
+		static const QRegularExpression eta( "(?:ETA|eta)\\s+([0-9:smh]+)" ) ;
 
 		Status s ;
 
@@ -61,12 +64,41 @@ namespace
 				s.cancelled = line.startsWith( "Download Cancelled" ) ||
 					      line.startsWith( "Download cancelled" ) ;
 
+				auto isFileLine = line.startsWith( "[download] Destination:" ) ||
+						  line.startsWith( "Destination:" ) ||
+						  line.startsWith( "[Merger]" ) ||
+						  line.startsWith( "[ExtractAudio]" ) ||
+						  line.contains( "has already been downloaded" ) ;
+
 				// Older lines are about something that is already finished
-				auto m = percent.match( line ) ;
+				if( !isFileLine ){
 
-				if( m.hasMatch() ){
+					auto m = percent.match( line ) ;
 
-					s.percent = qBound( 0.0,m.captured( 1 ).toDouble(),100.0 ) ;
+					if( m.hasMatch() ){
+
+						s.percent = qBound( 0.0,m.captured( 1 ).toDouble(),100.0 ) ;
+
+						QStringList parts ;
+
+						parts.append( QString::number( s.percent,'f',0 ) + "%" ) ;
+
+						auto sm = speed.match( line ) ;
+
+						if( sm.hasMatch() ){
+
+							parts.append( sm.captured( 1 ).simplified() ) ;
+						}
+
+						auto em = eta.match( line ) ;
+
+						if( em.hasMatch() && em.captured( 1 ) != "Unknown" ){
+
+							parts.append( em.captured( 1 ) ) ;
+						}
+
+						s.metric = parts.join( QString::fromUtf8( " \xc2\xb7 " ) ) ;
+					}
 				}
 			}
 
@@ -151,9 +183,9 @@ namespace
 
 			QObject::connect( m_copy,&QPushButton::clicked,this,[ this ](){
 
-				QApplication::clipboard()->setText( m_full ) ;
+				QApplication::clipboard()->setText( m_showLog ? m_log.toPlainText() : m_full ) ;
 
-				toast( QObject::tr( "Error copied" ) ) ;
+				toast( m_showLog ? QObject::tr( "Log copied" ) : QObject::tr( "Error copied" ) ) ;
 			} ) ;
 
 			m_retry = new QPushButton( QObject::tr( "Try again" ),this ) ;
@@ -195,6 +227,12 @@ namespace
 
 			m_copy->setToolTip( QObject::tr( "Copy error" ) ) ;
 			m_copy->setAccessibleName( QObject::tr( "Copy error" ) ) ;
+
+			onThemeChanged( this,[ this ](){
+
+				this->updateIcon() ;
+				this->update() ;
+			} ) ;
 
 			QObject::connect( &m_url,&QLineEdit::textChanged,this,sync ) ;
 			new Watch( &m_cancel,{ QEvent::EnabledChange },sync ) ;
@@ -266,7 +304,7 @@ namespace
 
 			m_hero->setVisible( !( m_showLog && has ) && !showTable ) ;
 
-			if( m_cancel.isEnabled() ){
+			if( m_cancel.isEnabled() && !m_cancel.property( "modernListOnly" ).toBool() ){
 
 				m_started = true ;
 			}
@@ -290,7 +328,7 @@ namespace
 			if( running ){
 
 				m_bar->setValue( s.percent ) ;
-				m_percent->setText( QString::number( s.percent,'f',0 ) + "%" ) ;
+				m_percent->setText( s.metric.isEmpty() ? QString::number( s.percent,'f',0 ) + "%" : s.metric ) ;
 			}else{
 				m_bar->setValue( -1 ) ;
 			}
@@ -309,7 +347,12 @@ namespace
 
 			m_folder->setVisible( m_started && state == 2 && !showTable ) ;
 
-			m_copy->setVisible( m_started && state == 1 && !showTable ) ;
+			auto canCopyLog = m_showLog && has && !showTable ;
+			auto canCopyErr = m_started && state == 1 && !showTable ;
+
+			m_copy->setVisible( canCopyLog || canCopyErr ) ;
+			m_copy->setToolTip( canCopyLog ? QObject::tr( "Copy log" ) : QObject::tr( "Copy error" ) ) ;
+			m_copy->setAccessibleName( canCopyLog ? QObject::tr( "Copy log" ) : QObject::tr( "Copy error" ) ) ;
 
 			m_retry->setVisible( m_started && ( state == 1 || state == 3 ) && !showTable &&
 					     m_download.isEnabled() && !m_url.text().trimmed().isEmpty() ) ;
@@ -367,8 +410,21 @@ void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFo
 
 	hideWhenDisabled( ui.pbCancel ) ;
 
+	auto openPlaylist = [ &ui ]( const QString& link ){
+
+		ui.tabWidget->setCurrentIndex( 2 ) ;
+		ui.lineEditPLUrl->setText( link ) ;
+		ui.lineEditPLUrl->setFocus() ;
+
+		if( ui.pbPLGetList->isEnabled() ){
+
+			ui.pbPLGetList->click() ;
+		}
+	} ;
+
 	auto field = urlField( page,ui.lineEditURL,QObject::tr( "Paste a video or music link" ),
-			       { ui.pbPasteClipboard,ui.pbBasicDownloaderPlay,ui.pbCancel,ui.pbDownload } ) ;
+			       { ui.pbPasteClipboard,ui.pbBasicDownloaderPlay,ui.pbCancel,ui.pbDownload },
+			       openPlaylist ) ;
 
 	auto advanced = card( page ) ;
 	auto a        = new QVBoxLayout( advanced ) ;
@@ -397,6 +453,11 @@ void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFo
 
 	art->setPixmap( pixmap( "download",tokens().border,84 ) ) ;
 	art->setAlignment( Qt::AlignCenter ) ;
+
+	onThemeChanged( art,[ art ](){
+
+		art->setPixmap( pixmap( "download",tokens().border,84 ) ) ;
+	} ) ;
 
 	auto steps = caption( QObject::tr( "Paste a link, pick a format, press Download" ),hero ) ;
 

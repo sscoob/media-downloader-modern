@@ -50,6 +50,16 @@ namespace modern
 	// Derives tokens from the palette the theme engine set, then applies the stylesheet.
 	void applyTheme( QApplication&,const QString& themeName,bool customized,const QString& toolTipStyleSheet ) ;
 
+	// Re-tints icons, chrome, and theme listeners after applyTheme() runs at runtime.
+	void refreshTheme( QWidget * window ) ;
+	void onThemeChanged( QObject * owner,std::function< void() > callback ) ;
+
+	// True while a modal scrim or full-page overlay is open on the window.
+	bool hasActiveOverlay( QWidget * window ) ;
+
+	// Register a cancel button so clicking the dimmed scrim outside a dialog also closes it.
+	void setOverlayCancel( QWidget * dialog,QAbstractButton * button ) ;
+
 	// Every icon is :/modern/<name>.svg drawn with currentColor and tinted at load time.
 	QPixmap pixmap( const QString& name,const QColor&,int size ) ;
 	QIcon icon( const QString& name,const QColor& color = QColor() ) ;
@@ -80,16 +90,26 @@ namespace modern
 	// Same, but fills the whole page (used by full page sub views)
 	QFrame * fullPageOverlay( QWidget * page,QWidget * trigger ) ;
 
+	struct ShellActions
+	{
+		std::function< void() > openFolder ;
+		std::function< int() > retryBatchFailed ;
+		std::function< int() > clearBatchDone ;
+		std::function< int() > retryPlaylistFailed ;
+		std::function< int() > clearPlaylistDone ;
+		std::function< void( const QString& ) > setTrayTooltip ;
+	} ;
+
 	// Per page builders. They only move existing widgets into layouts.
 	void buildDownloadPage( Ui::MainWindow&,const std::function< void() >& openFolder ) ;
-	void buildBatchPage( Ui::MainWindow& ) ;
-	void buildPlaylistPage( Ui::MainWindow& ) ;
+	void buildBatchPage( Ui::MainWindow&,const std::function< int() >& retryFailed,const std::function< int() >& clearDone ) ;
+	void buildPlaylistPage( Ui::MainWindow&,const std::function< int() >& retryFailed,const std::function< int() >& clearDone ) ;
 	void buildLibraryPage( Ui::MainWindow& ) ;
 	void buildSettingsPage( Ui::MainWindow& ) ;
 	void buildAboutPage( Ui::MainWindow& ) ;
 
 	// Sidebar, page header and window chrome. Calls all builders above.
-	void buildShell( QWidget * window,Ui::MainWindow&,const std::function< void() >& openFolder ) ;
+	void buildShell( QWidget * window,Ui::MainWindow&,const ShellActions& actions ) ;
 
 	// Call after Ui::MainWindow::retranslateUi
 	void retranslateShell() ;

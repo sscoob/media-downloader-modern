@@ -148,7 +148,28 @@ void startSnapshots( QWidget * window )
 	add( [ = ](){ check( "Esc closes it",!sheetOpen() ) ; } ) ;
 	add( [ = ](){ key( Qt::Key_Comma,Qt::ControlModifier ) ; } ) ;
 	add( [ = ](){ check( "Ctrl+, opens Settings",pages->currentIndex() == 4 ) ; key( Qt::Key_Left,Qt::AltModifier ) ; } ) ;
-	add( [ = ](){ check( "Alt+Left goes back",pages->currentIndex() == 0 ) ; key( Qt::Key_3,Qt::ControlModifier ) ; } ) ;
+	add( [ = ](){ check( "Alt+Left goes back",pages->currentIndex() == 0 ) ; key( Qt::Key_Right,Qt::AltModifier ) ; } ) ;
+	add( [ = ](){ check( "Alt+Right goes forward",pages->currentIndex() == 4 ) ; pages->setCurrentIndex( 0 ) ; } ) ;
+	add( [ = ](){
+		// Verify Ctrl+F does not steal focus while on Download page
+		window->setFocus() ;
+		key( Qt::Key_F,Qt::ControlModifier ) ;
+		auto f = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
+		check( "Ctrl+F ignored outside Library",!( f && f->parentWidget() == find( "tabLibrary" ) ) ) ;
+
+		// Verify wrapped URL unwrapping and playlist link detection
+		url->setText( "<https://www.youtube.com/playlist?list=PL123456>" ) ;
+		check( "Wrapped URL is unwrapped automatically",url->text() == "https://www.youtube.com/playlist?list=PL123456" ) ;
+		check( "Playlist URL is detected",isPlaylistLink( url->text() ) ) ;
+		check( "Single video URL is not playlist",!isPlaylistLink( "https://www.youtube.com/watch?v=aqz-KE-bpKQ" ) ) ;
+		url->clear() ;
+
+		// Verify progressIn skips title percent
+		check( "progressIn ignores percent in title",progressIn( "100% Real Video\nDownloading..." ) < 0 ) ;
+		check( "progressIn reads real progress line",qFuzzyCompare( progressIn( "100% Real Video\n42.5% of 10MiB" ),42.5 ) ) ;
+
+		key( Qt::Key_3,Qt::ControlModifier ) ;
+	} ) ;
 	add( [ = ](){ check( "Ctrl+3 opens Playlist",pages->currentIndex() == 2 ) ; window->setFocus() ; key( Qt::Key_L,Qt::ControlModifier ) ; } ) ;
 	add( [ = ](){ check( "Ctrl+L focuses the playlist link box",QApplication::focusWidget() == find( "lineEditPLUrl" ) ) ; } ) ;
 	add( [ = ](){
@@ -176,6 +197,20 @@ void startSnapshots( QWidget * window )
 		QTimer::singleShot( 500,table,[ = ](){
 
 			check( "Ctrl+V outside a text box adds the link to Batch",table->rowCount() == before + 1 ) ;
+		} ) ;
+	} ) ;
+	add( [ = ](){
+
+		auto table = static_cast< QTableWidget * >( find( "tableWidgetBD" ) ) ;
+		auto beforeMulti = table->rowCount() ;
+
+		table->setFocus() ;
+		QApplication::clipboard()->setText( "https://example.com/multi1.mp4\nhttps://example.com/multi2.mp4" ) ;
+		key( Qt::Key_V,Qt::ControlModifier ) ;
+
+		QTimer::singleShot( 500,table,[ = ](){
+
+			check( "Multi-link Ctrl+V adds all links to Batch",table->rowCount() == beforeMulti + 2 ) ;
 		} ) ;
 	} ) ;
 	add( [ = ](){ shot( "12b-after-paste" ) ; pages->setCurrentIndex( 3 ) ; } ) ;

@@ -1,3 +1,42 @@
+Media Downloader Modern 6.3.0
+ - Live theme switching: changing Dark, Light, Pure Dark, Platform Default, or custom themes
+   applies immediately without restarting, and Platform Default follows Windows Light/Dark mode.
+ - Multi-link drop and paste: drop multiple links or a .txt file of links anywhere on the
+   window with a drop overlay hint, or press Ctrl+V on Batch to add all copied links at once.
+ - Smart URL input: wrapped links (<...>, "...", (...)) unwrap automatically, the clipboard
+   suggestion chip fits normal window widths, and pasting a YouTube playlist or channel link
+   on Download offers a one-click "Open in Playlist" chip.
+ - Live download metrics: single downloads display percent, speed, and ETA on the status card,
+   an activity dot on the Download sidebar tab, a Copy log button when Details is open, and
+   live percentage in the window title and system tray tooltip.
+ - Batch and Playlist quick actions: inline "Retry failed" and "Clear done" buttons appear
+   when relevant, Delete removes selected idle items, and pressing Enter in the Playlist box
+   loads the playlist.
+ - Library upgrades: auto-refreshes when new files arrive or the download folder changes,
+   shows live item and search match counts, shows a "No matching files" empty state, and
+   supports F2 (rename), Delete, Backspace/Alt+Up (parent folder), Enter (open), and F5.
+ - Navigation and tray polish: Alt+Right and mouse Forward complement Back, clicking outside
+   any dialog scrim closes it, the tray menu adds Show/Hide and Open Download Folder, and
+   closing the window without tray mode confirms if downloads are still running.
+ - Deep bug hunt & memory-safety fixes:
+   * Fix use-after-free crashes in long-filename auto-retry, engine removal, wget version
+     probing, Linux process cancellation, network progress callbacks, Library background
+     reloads, and re-entrant UI animations.
+   * Fix strict weak ordering UB in engine sorting, uninitialized stack read in Windows
+     Registry media-player lookup, Qt5 clipboard format mismatch, and broken Windows IPC
+     lockfile/framing.
+   * Fix Library search + Ctrl+A / multi-delete accidentally deleting hidden filtered rows.
+   * Fix infinite filename-too-long retry loops, Windows MAX_PATH truncation, Playlist JSON
+     chunk parsing dropping entries, commandWhenAllFinished firing after every item, orphaned
+     download processes on exit, dead Ctrl+D shortcut, automatic captions in Batch, negative
+     m_networkRunning underflow, timer::toSeconds/24h+ durations, and Windows UNC/junction
+     handling.
+   * Fix Ctrl+S and Ctrl+F firing from hidden tabs, Ctrl+V/Back punching through open dialogs,
+     pbPLCancel staying visible after completion, Settings Scale Reset staying disabled,
+     language switch wiping custom/Pure Dark themes, engine switch clearing cookie file paths,
+     whitespace/"yt-dlp" URL crashes, and Log Window negative multi-monitor coordinates.
+
+
 Media Downloader Modern 6.2.0
  - Keyboard shortcuts: F1 lists them all. Ctrl+L goes to the link box, Ctrl+V pastes a
    copied link from anywhere (in Batch it is added right away), Ctrl+F searches the

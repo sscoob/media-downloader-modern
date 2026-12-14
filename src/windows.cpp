@@ -137,42 +137,21 @@ QString windows::gateWayAddress()
 
 QString windows::getClipBoardText( const ContextWinId& wId )
 {
-	class String
-	{
-	public:
-		void operator=( const char * s )
-		{
-			m_value = s ;
-		}
-		void operator=( const wchar_t * s )
-		{
-			m_value = QString::fromWCharArray( s ) ;
-		}
-		operator QString()
-		{
-			return m_value ;
-		}
-	private:
-		QString m_value ;
-	} ;
+	QString s ;
 
-	String s ;
-
-	auto format = utility::Qt6Version() ? CF_UNICODETEXT : CF_TEXT ;
-
-	if( IsClipboardFormatAvailable( format ) ){
+	if( IsClipboardFormatAvailable( CF_UNICODETEXT ) ){
 
 		if( OpenClipboard( wId.value() ) ){
 
-			auto hglb = GetClipboardData( format ) ;
+			auto hglb = GetClipboardData( CF_UNICODETEXT ) ;
 
 			if( hglb ){
 
-				auto lptstr = static_cast< LPTSTR >( GlobalLock( hglb ) ) ;
+				auto wstr = static_cast< const wchar_t * >( GlobalLock( hglb ) ) ;
 
-				if( lptstr ){
+				if( wstr ){
 
-					s = lptstr ;
+					s = QString::fromWCharArray( wstr ) ;
 
 					GlobalUnlock( hglb ) ;
 				}
@@ -267,8 +246,14 @@ std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 		}
 		QString string() const
 		{
-			auto m = static_cast< qsizetype >( m_size ) ;
-			return QString::fromWCharArray( m_buffer.data(),m ) ;
+			auto len = static_cast< qsizetype >( m_size ) ;
+
+			if( len > static_cast< qsizetype >( m_buffer.size() ) ){
+
+				len = static_cast< qsizetype >( m_buffer.size() ) ;
+			}
+
+			return QString::fromWCharArray( m_buffer.data(),len ) ;
 		}
 		std::array< wchar_t,4096 > m_buffer ;
 		DWORD m_size = 4096 ;
@@ -317,11 +302,13 @@ std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 
 			auto path = L"shell\\open\\command" ;
 
-			auto st = RegGetValueW( m_key,path,N,RRF_RT_REG_SZ,N,subKey.data(),subKey.size() ) ;
+			DWORD bytes = 4096 * sizeof( wchar_t ) ;
 
-			if( st == ERROR_SUCCESS ){
+			auto st = RegGetValueW( m_key,path,N,RRF_RT_REG_SZ,N,subKey.data(),&bytes ) ;
 
-				return subKey.qdata() ;
+			if( st == ERROR_SUCCESS && bytes >= sizeof( wchar_t ) ){
+
+				return QString::fromWCharArray( subKey.data() ) ;
 			}else{
 				return {} ;
 			}

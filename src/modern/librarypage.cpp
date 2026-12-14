@@ -9,6 +9,7 @@
 
 #include <QHeaderView>
 #include <QShortcut>
+#include <QTimer>
 
 void modern::buildLibraryPage(Ui::MainWindow &u)
 {
@@ -17,7 +18,16 @@ void modern::buildLibraryPage(Ui::MainWindow &u)
     bar->setSpacing(8);
     box->addLayout(bar);
     box->addSpacing(4);
-    bar->addWidget(heading(QObject::tr("Library"), u.tabLibrary), 1);
+
+    auto *titles = new QVBoxLayout;
+    titles->setSpacing(2);
+    titles->addWidget(heading(QObject::tr("Library"), u.tabLibrary));
+    auto *countLabel = caption(QString(), u.tabLibrary);
+    countLabel->setWordWrap(false);
+    countLabel->hide();
+    titles->addWidget(countLabel);
+
+    bar->addLayout(titles, 1);
     bar->addWidget(u.pbLibraryCancel);
     // Cancel is never disabled, but it only does something while the rest of the page is
     auto syncCancel = [&u]() { u.pbLibraryCancel->setVisible(!u.pbLibraryRefresh->isEnabled()); };
@@ -42,17 +52,57 @@ void modern::buildLibraryPage(Ui::MainWindow &u)
         path->setTextAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     auto *search = tableFilter(table, 1, u.tabLibrary);
     box->addWidget(search);
+
+    auto syncCount = [table, search, countLabel]() {
+        const int total = table->rowCount();
+        if (total == 0) {
+            countLabel->hide();
+            return;
+        }
+        const bool filtering = !search->text().trimmed().isEmpty();
+        if (!filtering) {
+            countLabel->setText(QObject::tr("%1 items").arg(total));
+        } else {
+            int shown = 0;
+            for (int i = 0; i < total; ++i) {
+                if (!table->isRowHidden(i))
+                    ++shown;
+            }
+            countLabel->setText(QObject::tr("%1 of %2 matching").arg(shown).arg(total));
+        }
+        countLabel->show();
+    };
+
+    auto *countTimer = new QTimer(u.tabLibrary);
+    countTimer->setSingleShot(true);
+    countTimer->setInterval(80);
+    QObject::connect(countTimer, &QTimer::timeout, u.tabLibrary, syncCount);
+    auto scheduleCount = [countTimer]() {
+        if (!countTimer->isActive())
+            countTimer->start();
+    };
+    QObject::connect(search, &QLineEdit::textChanged, u.tabLibrary, syncCount);
+    QObject::connect(table->model(), &QAbstractItemModel::rowsInserted, u.tabLibrary, scheduleCount);
+    QObject::connect(table->model(), &QAbstractItemModel::rowsRemoved, u.tabLibrary, scheduleCount);
+    QObject::connect(table->model(), &QAbstractItemModel::modelReset, u.tabLibrary, scheduleCount);
+    new Watch(countLabel, {QEvent::LanguageChange}, syncCount);
+
     // Ctrl+F only while the library is on screen
     auto *find = new QShortcut(QKeySequence::Find, u.tabLibrary);
-    QObject::connect(find, &QShortcut::activated, search, [search]() {
+    find->setContext(Qt::WindowShortcut);
+    QObject::connect(find, &QShortcut::activated, search, [search, &u]() {
+        if (!u.tabLibrary->isVisible() || hasActiveOverlay(u.tabLibrary->window()))
+            return;
         search->setFocus(Qt::ShortcutFocusReason);
         search->selectAll();
     });
     // Another folder: start over with every row
-    QObject::connect(table->model(), &QAbstractItemModel::rowsRemoved, search, [table, search]() {
+    auto clearIfEmpty = [table, search]() {
         if (table->rowCount() == 0)
             search->clear();
-    });
+    };
+    QObject::connect(table->model(), &QAbstractItemModel::rowsRemoved, search, clearIfEmpty);
+    QObject::connect(table->model(), &QAbstractItemModel::modelReset, search, clearIfEmpty);
     box->addWidget(table, 1);
     emptyState(table, "library", QObject::tr("This folder is empty"),
                QObject::tr("Files saved here will appear in your library."));

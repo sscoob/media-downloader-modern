@@ -275,6 +275,9 @@ public:
 	void showComments( const engines::engine&,const QString& ) ;
 	void clipboardData( const QString&,bool ) ;
 	void textAlignmentChanged( Qt::LayoutDirection ) ;
+	int retryFailed() ;
+	int clearFinished() ;
+	bool hasRunning() ;
 signals:
 	void reportFStatus( const reportFinished&,const std::vector< QByteArray >& ) ;
 	void addItemUiSignal( ItemEntries ) ;
@@ -435,7 +438,7 @@ private:
 			}
 			void done( engines::ProcessExitState st,const std::vector< QByteArray >& fileNames )
 			{
-				if( this->nameTooLongError( st ) ){
+				if( !m_parent.m_table.retriedShortName( static_cast< size_t >( m_index ) ) && this->nameTooLongError( st ) ){
 
 					auto path = m_parent.m_ctx.Settings().downloadFolder() ;
 
@@ -447,13 +450,21 @@ private:
 
 						m_parent.m_table.setRetryOutputTemplate( m_index,m ) ;
 
-						QTimer::singleShot( 0,&m_parent,[ this ](){
+						auto * parent = &m_parent ;
+						const auto& engine = m_engine ;
+						auto index = m_index ;
+						auto recursive = m_recursive ;
 
-							if( m_recursive ){
+						QTimer::singleShot( 0,parent,[ parent,&engine,index,recursive ](){
 
-								m_parent.downloadRecursively( m_engine,m_index ) ;
-							}else{
-								m_parent.downloadSingle( m_engine,m_index ) ;
+							if( index >= 0 && index < parent->m_table.rowCount() ){
+
+								if( recursive ){
+
+									parent->downloadRecursively( engine,index ) ;
+								}else{
+									parent->downloadSingle( engine,index ) ;
+								}
 							}
 						} ) ;
 

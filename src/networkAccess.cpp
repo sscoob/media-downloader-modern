@@ -887,7 +887,7 @@ void networkAccess::finished( networkAccess::Opts opts ) const
 
 			if( m.isEmpty() ){
 
-				utility::setPermissions( opts.file.src() ) ;
+				utility::setPermissions( opts.exeBinPath ) ;
 
 				engine.updateCmdPath( m_ctx.logger(),opts.exeBinPath ) ;
 

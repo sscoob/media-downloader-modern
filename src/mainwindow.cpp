@@ -26,7 +26,12 @@
 
 #include "context.hpp"
 #include "settings.h"
+#include "themes.h"
 #include "translator.h"
+
+#include <QGuiApplication>
+#include <QMessageBox>
+#include <QStyleHints>
 
 #include <csignal>
 
@@ -52,9 +57,26 @@ MainWindow::MainWindow( QApplication& app,
 	modern::setMotion( s.smoothAnimations(),[ &s ]( bool e ){ s.setSmoothAnimations( e ) ; } ) ;
 
 	// The old layout stays in mainwindow.ui, this moves its widgets into the new one
-	modern::buildShell( this,m_ui.get(),[ &s ](){
-		utility::openDownloadFolderPath( s.downloadFolder() ) ;
+	modern::ShellActions shellActions ;
+	shellActions.openFolder = [ &s ](){ utility::openDownloadFolderPath( s.downloadFolder() ) ; } ;
+	shellActions.retryBatchFailed = [ this ](){ return m_tabManager.batchDownloader().retryFailed() ; } ;
+	shellActions.clearBatchDone = [ this ](){ return m_tabManager.batchDownloader().clearFinished() ; } ;
+	shellActions.retryPlaylistFailed = [ this ](){ return m_tabManager.playlistDownloader().retryFailed() ; } ;
+	shellActions.clearPlaylistDone = [ this ](){ return m_tabManager.playlistDownloader().clearFinished() ; } ;
+	shellActions.setTrayTooltip = [ this ]( const QString& tip ){ m_trayIcon.setToolTip( tip ) ; } ;
+
+	modern::buildShell( this,m_ui.get(),shellActions ) ;
+
+#if QT_VERSION >= QT_VERSION_CHECK( 6,5,0 )
+	connect( QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,this,[ this ]( Qt::ColorScheme ){
+
+		if( m_settings.themeName() == "Platform Default" ){
+
+			themes( "Platform Default",m_engines.engineDirPaths().themePath() ).set( m_qApp ) ;
+			modern::refreshTheme( this ) ;
+		}
 	} ) ;
+#endif
 
 	MainWindow::setUpSignals( this ) ;
 
@@ -79,11 +101,9 @@ MainWindow::MainWindow( QApplication& app,
 
 	this->window()->setWindowIcon( m_trayIcon.icon() ) ;
 
-	auto modifier = static_cast< Qt::Key >( Qt::CTRL ) ;
-
 	auto debugAction = new QAction( this ) ;
 
-	debugAction->setShortcut( { modifier + Qt::Key_D } ) ;
+	debugAction->setShortcut( QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_D ) ) ;
 
 	connect( debugAction,&QAction::triggered,[](){
 
@@ -94,6 +114,35 @@ MainWindow::MainWindow( QApplication& app,
 
 	auto m = new QMenu( this ) ;
 
+	auto showHideAc = m->addAction( tr( "Show" ) ) ;
+
+	connect( m,&QMenu::aboutToShow,this,[ this,showHideAc ](){
+
+		showHideAc->setText( ( this->isVisible() && !this->isMinimized() ) ? tr( "Hide" ) : tr( "Show" ) ) ;
+	} ) ;
+
+	connect( showHideAc,&QAction::triggered,this,[ this ](){
+
+		if( this->isVisible() && !this->isMinimized() ){
+
+			this->hide() ;
+		}else{
+			this->setWindowState( this->windowState() & ~Qt::WindowMinimized ) ;
+			this->show() ;
+			this->raise() ;
+			this->activateWindow() ;
+		}
+	} ) ;
+
+	auto openDirAc = t.addAction( m,{ tr( "Open Download Folder" ),"Open Download Folder","Open Download Folder" },true ) ;
+
+	connect( openDirAc,&QAction::triggered,this,[ &s ](){
+
+		utility::openDownloadFolderPath( s.downloadFolder() ) ;
+	} ) ;
+
+	m->addSeparator() ;
+
 	auto ac = t.addAction( m,{ tr( "Quit" ),"Quit","Quit" },true ) ;
 
 	connect( ac,&QAction::triggered,[ this ](){
@@ -102,6 +151,7 @@ MainWindow::MainWindow( QApplication& app,
 	} ) ;
 
 	m_trayIcon.setContextMenu( m ) ;
+	m_trayIcon.setToolTip( m_appName ) ;
 
 	auto qe = Qt::QueuedConnection ;
 
@@ -116,14 +166,17 @@ MainWindow::MainWindow( QApplication& app,
 			return ;
 		}
 
-		if( this->isVisible() ){
+		if( this->isVisible() && !this->isMinimized() ){
 
 			if( m_showTrayIcon ){
 
 				this->hide() ;
 			}
 		}else{
+			this->setWindowState( this->windowState() & ~Qt::WindowMinimized ) ;
 			this->show() ;
+			this->raise() ;
+			this->activateWindow() ;
 		}
 	} ) ;
 
@@ -140,10 +193,19 @@ MainWindow::MainWindow( QApplication& app,
 
 			m_trayIcon.show() ;
 		}else{
-			util::Timer( 1000,this->showTrayCounter() ) ;
-		}
+			auto trayTimer = new QTimer( this ) ;
+			auto counter = std::make_shared< int >( 0 ) ;
+			connect( trayTimer,&QTimer::timeout,this,[ this,trayTimer,counter ](){
 
-		m_trayIcon.show() ;
+				if( QSystemTrayIcon::isSystemTrayAvailable() || ++( *counter ) >= 5 ){
+
+					m_trayIcon.show() ;
+					trayTimer->stop() ;
+					trayTimer->deleteLater() ;
+				}
+			} ) ;
+			trayTimer->start( 1000 ) ;
+		}
 	}
 
 	paths.confirmPaths( m_logger ) ;
@@ -333,6 +395,25 @@ void MainWindow::closeEvent( QCloseEvent * e )
 
 		this->hide() ;
 	}else{
+		auto basicRunning = m_ui.get().pbCancel->isEnabled() && !m_ui.get().pbCancel->property( "modernListOnly" ).toBool() ;
+		auto running = basicRunning || m_tabManager.batchDownloader().hasRunning() || m_tabManager.playlistDownloader().hasRunning() ;
+
+		if( running && qEnvironmentVariable( "MDM_SNAPSHOTS" ).isEmpty() ){
+
+			auto ans = QMessageBox::question(
+				this,
+				m_appName,
+				tr( "Downloads are still running. Quit anyway?" ),
+				QMessageBox::Yes | QMessageBox::No,
+				QMessageBox::No ) ;
+
+			if( ans != QMessageBox::Yes ){
+
+				e->ignore() ;
+				return ;
+			}
+		}
+
 		this->quitApp() ;
 	}
 }

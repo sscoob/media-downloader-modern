@@ -25,6 +25,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QFile>
+#include <QDir>
 #include <QLockFile>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -122,7 +123,7 @@ namespace utils
 				m_info( std::move( info ) ),
 				m_iargs( std::move( iargs ) ),
 				m_exec( [ this ](){ this->run() ; } ),
-				m_lockFile( m_info.socketPath + ".lock" )
+				m_lockFile( lockFilePath( m_info.socketPath ) )
 			{
 				m_lockFile.lock() ;
 			}
@@ -139,11 +140,24 @@ namespace utils
 				return m_info.app.exec() ;
 			}
 		private:
+			static QString lockFilePath( const QString& socketPath )
+			{
+				if( socketPath.startsWith( "\\\\.\\pipe\\" ) ){
+
+					return QDir::tempPath() + "/" + socketPath.mid( 9 ) + ".lock" ;
+				}
+
+				return socketPath + ".lock" ;
+			}
 			void run()
 			{
 				if( QFile::exists( m_info.socketPath ) ){
 
-					QObject::connect( &m_localSocket,&QLocalSocket::connected,[ this ](){
+					auto errConn = std::make_shared< QMetaObject::Connection >() ;
+
+					QObject::connect( &m_localSocket,&QLocalSocket::connected,[ this,errConn ](){
+
+						QObject::disconnect( *errConn ) ;
 
 						if( !m_info.data.isEmpty() ){
 
@@ -163,14 +177,14 @@ namespace utils
 				#if QT_VERSION < QT_VERSION_CHECK( 5,15,0 )
 					using cs = void( QLocalSocket::* )( QLocalSocket::LocalSocketError ) ;
 
-					QObject::connect( &m_localSocket,static_cast< cs >( &QLocalSocket::error ),[ this ]( QLocalSocket::LocalSocketError ){
+					*errConn = QObject::connect( &m_localSocket,static_cast< cs >( &QLocalSocket::error ),[ this ]( QLocalSocket::LocalSocketError ){
 
 						m_iargs.otherInstanceCrashed() ;
 						QFile::remove( m_info.socketPath ) ;
 						this->start() ;
 					} ) ;
 				#else
-					QObject::connect( &m_localSocket,&QLocalSocket::errorOccurred,[ this ]( QLocalSocket::LocalSocketError ){
+					*errConn = QObject::connect( &m_localSocket,&QLocalSocket::errorOccurred,[ this ]( QLocalSocket::LocalSocketError ){
 
 						m_iargs.otherInstanceCrashed() ;
 						QFile::remove( m_info.socketPath ) ;
@@ -190,13 +204,27 @@ namespace utils
 
 				QObject::connect( &m_localServer,&QLocalServer::newConnection,[ this ](){
 
-					auto s = m_localServer.nextPendingConnection() ;
+					while( auto s = m_localServer.nextPendingConnection() ){
 
-					QObject::connect( s,&QLocalSocket::readyRead,[ this,s ]{
+						auto buf = std::make_shared< QByteArray >() ;
 
-						m_mainApp->hasEvent( s->readAll() ) ;
-						s->deleteLater() ;
-					} ) ;
+						QObject::connect( s,&QLocalSocket::readyRead,[ s,buf ](){
+
+							buf->append( s->readAll() ) ;
+						} ) ;
+
+						QObject::connect( s,&QLocalSocket::disconnected,[ this,s,buf ](){
+
+							buf->append( s->readAll() ) ;
+
+							if( !buf->isEmpty() ){
+
+								m_mainApp->hasEvent( *buf ) ;
+							}
+
+							s->deleteLater() ;
+						} ) ;
+					}
 				} ) ;
 
 				m_localServer.listen( m_info.socketPath ) ;

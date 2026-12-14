@@ -8,6 +8,10 @@
 
 #include "ui_mainwindow.h"
 
+#include <QApplication>
+#include <QKeyEvent>
+#include <QShortcut>
+
 namespace modern
 {
 namespace
@@ -37,7 +41,8 @@ namespace
 		return m ;
 	}
 
-	QHBoxLayout * header( const QString& title,QWidget * page,QTableWidget * table,const QList< QWidget * >& buttons )
+	QHBoxLayout * header( const QString& title,QWidget * page,QTableWidget * table,const QList< QWidget * >& buttons,
+			      const std::function< int() >& retryFailed,const std::function< int() >& clearDone )
 	{
 		auto m = new QHBoxLayout() ;
 
@@ -47,7 +52,7 @@ namespace
 
 		titles->setSpacing( 2 ) ;
 		titles->addWidget( heading( title,page ) ) ;
-		titles->addWidget( listSummary( table,page ) ) ;
+		titles->addWidget( listSummaryBar( table,page,retryFailed,clearDone ) ) ;
 
 		m->addLayout( titles,1 ) ;
 
@@ -58,9 +63,24 @@ namespace
 
 		return m ;
 	}
+
+	void bindDeleteKey( QTableWidget * table )
+	{
+		auto del = new QShortcut( QKeySequence( Qt::Key_Delete ),table ) ;
+		del->setContext( Qt::WidgetShortcut ) ;
+
+		QObject::connect( del,&QShortcut::activated,table,[ table ](){
+
+			if( auto win = table->window() ){
+
+				QKeyEvent ev( QEvent::KeyPress,Qt::Key_D,Qt::ControlModifier ) ;
+				QApplication::sendEvent( win,&ev ) ;
+			}
+		} ) ;
+	}
 }
 
-void buildBatchPage( Ui::MainWindow& ui )
+void buildBatchPage( Ui::MainWindow& ui,const std::function< int() >& retryFailed,const std::function< int() >& clearDone )
 {
 	auto page = ui.tabBatchDownloader ;
 
@@ -103,10 +123,11 @@ void buildBatchPage( Ui::MainWindow& ui )
 
 	styleTable( ui.tableWidgetBD ) ;
 	installRowDelegate( ui.tableWidgetBD ) ;
+	bindDeleteKey( ui.tableWidgetBD ) ;
 	emptyState( ui.tableWidgetBD,"list-plus",QObject::tr( "Your list is empty" ),
 		    QObject::tr( "Add links above. Right click here for more actions." ) ) ;
 
-	m->addLayout( header( QObject::tr( "Download many at once" ),page,ui.tableWidgetBD,{ ui.pbBDCancel,ui.pbBDDownload } ) ) ;
+	m->addLayout( header( QObject::tr( "Download many at once" ),page,ui.tableWidgetBD,{ ui.pbBDCancel,ui.pbBDDownload },retryFailed,clearDone ) ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
@@ -177,7 +198,7 @@ void buildBatchPage( Ui::MainWindow& ui )
 	d->addLayout( buttonRow( { ui.pbCancelSetTimeInterval,ui.pbSetTimeIntervals } ) ) ;
 }
 
-void buildPlaylistPage( Ui::MainWindow& ui )
+void buildPlaylistPage( Ui::MainWindow& ui,const std::function< int() >& retryFailed,const std::function< int() >& clearDone )
 {
 	auto page = ui.tabPlayListDownloader ;
 
@@ -224,10 +245,19 @@ void buildPlaylistPage( Ui::MainWindow& ui )
 
 	styleTable( ui.tableWidgetPl ) ;
 	installRowDelegate( ui.tableWidgetPl ) ;
+	bindDeleteKey( ui.tableWidgetPl ) ;
 	emptyState( ui.tableWidgetPl,"list-video",QObject::tr( "No playlist loaded" ),
 		    QObject::tr( "Paste a link above and press Load playlist." ) ) ;
 
-	m->addLayout( header( QObject::tr( "Download a playlist" ),page,ui.tableWidgetPl,{ ui.pbPLChangeTableSize,ui.pbPLCancel,ui.pbPLDownload } ) ) ;
+	QObject::connect( ui.lineEditPLUrl,&QLineEdit::returnPressed,page,[ &ui ](){
+
+		if( ui.pbPLGetList->isEnabled() && !ui.lineEditPLUrl->text().trimmed().isEmpty() ){
+
+			ui.pbPLGetList->click() ;
+		}
+	} ) ;
+
+	m->addLayout( header( QObject::tr( "Download a playlist" ),page,ui.tableWidgetPl,{ ui.pbPLChangeTableSize,ui.pbPLCancel,ui.pbPLDownload },retryFailed,clearDone ) ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;

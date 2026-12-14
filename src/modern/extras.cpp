@@ -33,13 +33,30 @@ double progressIn( const QString& text )
 {
 	static const QRegularExpression percent( "(\\d{1,3}(?:\\.\\d+)?)\\s*%" ) ;
 
-	auto it = percent.globalMatch( text ) ;
+	const auto lines = text.split( '\n' ) ;
+	const int start = lines.size() > 1 ? 1 : 0 ;
 
 	double m = -1 ;
 
-	while( it.hasNext() ){
+	for( int i = start ; i < lines.size() ; i++ ){
 
-		m = qBound( 0.0,it.next().captured( 1 ).toDouble(),100.0 ) ;
+		const auto line = lines[ i ].trimmed() ;
+
+		if( line.startsWith( "[download] Destination:" ) ||
+		    line.startsWith( "Destination:" ) ||
+		    line.startsWith( "[Merger]" ) ||
+		    line.startsWith( "[ExtractAudio]" ) ||
+		    line.contains( "has already been downloaded" ) ){
+
+			continue ;
+		}
+
+		auto it = percent.globalMatch( line ) ;
+
+		while( it.hasNext() ){
+
+			m = qBound( 0.0,it.next().captured( 1 ).toDouble(),100.0 ) ;
+		}
 	}
 
 	return m ;
@@ -49,8 +66,17 @@ QString webLink( const QString& text )
 {
 	auto m = text.trimmed() ;
 
-	// Links copied from chats and documents often come wrapped
-	while( m.size() > 1 && QString( "<\"'(" ).contains( m.front() ) && QString( ">\"')" ).contains( m.back() ) ){
+	auto matchedPair = []( QChar a,QChar b ){
+
+		return ( a == '<' && b == '>' ) ||
+		       ( a == '"' && b == '"' ) ||
+		       ( a == '\'' && b == '\'' ) ||
+		       ( a == '(' && b == ')' ) ||
+		       ( a == '[' && b == ']' ) ;
+	} ;
+
+	// Links copied from chats and documents often come wrapped in matched delimiters
+	while( m.size() > 1 && matchedPair( m.front(),m.back() ) ){
 
 		m = m.mid( 1,m.size() - 2 ).trimmed() ;
 	}
@@ -60,11 +86,87 @@ QString webLink( const QString& text )
 		return {} ;
 	}
 
-	QUrl url( m,QUrl::StrictMode ) ;
+	auto valid = []( const QString& candidate ){
 
-	auto web = url.scheme() == "http" || url.scheme() == "https" ;
+		QUrl url( candidate,QUrl::StrictMode ) ;
 
-	return web && url.isValid() && !url.host().isEmpty() ? m : QString() ;
+		auto web = url.scheme() == "http" || url.scheme() == "https" ;
+
+		return web && url.isValid() && !url.host().isEmpty() ;
+	} ;
+
+	if( valid( m ) ){
+
+		return m ;
+	}
+
+	// Trailing sentence punctuation like comma or semicolon from pasted text
+	while( m.size() > 1 && QString( ",;." ).contains( m.back() ) ){
+
+		m.chop( 1 ) ;
+
+		if( valid( m ) ){
+
+			return m ;
+		}
+	}
+
+	return {} ;
+}
+
+QStringList webLinks( const QString& text )
+{
+	QStringList out ;
+	const auto tokens = text.split( QRegularExpression( "\\s+" ),Qt::SkipEmptyParts ) ;
+
+	for( const auto& tok : tokens ){
+
+		auto link = webLink( tok ) ;
+
+		if( !link.isEmpty() && !out.contains( link ) ){
+
+			out.append( link ) ;
+		}
+	}
+
+	return out ;
+}
+
+bool isPlaylistLink( const QString& text )
+{
+	auto link = webLink( text ) ;
+
+	if( link.isEmpty() ){
+
+		return false ;
+	}
+
+	QUrl u( link ) ;
+	auto host = u.host().toLower() ;
+	auto path = u.path() ;
+	auto query = u.query() ;
+
+	auto isYouTube = host == "youtube.com" || host.endsWith( ".youtube.com" ) || host == "youtu.be" ;
+
+	if( isYouTube ){
+
+		if( path == "/playlist" || path.startsWith( "/playlist/" ) ){
+
+			return true ;
+		}
+
+		if( query.contains( "list=" ) && !query.contains( "v=" ) && !path.startsWith( "/watch" ) ){
+
+			return true ;
+		}
+
+		if( path.startsWith( "/@" ) || path.startsWith( "/channel/" ) || path.startsWith( "/c/" ) || path.startsWith( "/user/" ) ){
+
+			return true ;
+		}
+	}
+
+	return false ;
 }
 
 namespace
@@ -159,6 +261,8 @@ void toast( const QString& text )
 
 void closeOnEscape( QWidget * container,QAbstractButton * button )
 {
+	setOverlayCancel( container,button ) ;
+
 	// Only works while "container" is visible, so hidden dialogs never take the key
 	auto e = new QShortcut( QKeySequence( Qt::Key_Escape ),container ) ;
 
@@ -205,15 +309,65 @@ namespace
 	}
 }
 
-QLabel * listSummary( QTableWidget * t,QWidget * parent )
+QWidget * listSummaryBar( QTableWidget * t,QWidget * parent,
+			  const std::function< int() >& retryFailed,
+			  const std::function< int() >& clearDone )
 {
-	auto label = caption( QString(),parent ) ;
+	auto wrap = new QWidget( parent ) ;
+	auto row = new QHBoxLayout( wrap ) ;
+
+	row->setContentsMargins( 0,0,0,0 ) ;
+	row->setSpacing( 8 ) ;
+
+	auto label = caption( QString(),wrap ) ;
 
 	label->setWordWrap( false ) ;
-	label->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Preferred ) ;
-	label->hide() ;
+	label->setSizePolicy( QSizePolicy::Maximum,QSizePolicy::Preferred ) ;
 
-	auto sync = [ t,label ](){
+	auto retryBtn = new QPushButton( QObject::tr( "Retry failed" ),wrap ) ;
+	setRole( retryBtn,Role::Ghost,"rotate-ccw" ) ;
+	retryBtn->setMinimumHeight( 26 ) ;
+	retryBtn->hide() ;
+
+	auto clearBtn = new QPushButton( QObject::tr( "Clear done" ),wrap ) ;
+	setRole( clearBtn,Role::Ghost,"eraser" ) ;
+	clearBtn->setMinimumHeight( 26 ) ;
+	clearBtn->hide() ;
+
+	if( retryFailed ){
+
+		QObject::connect( retryBtn,&QPushButton::clicked,wrap,[ retryFailed ](){
+
+			auto n = retryFailed() ;
+
+			if( n > 0 ){
+
+				toast( QObject::tr( "Retrying %1 failed" ).arg( n ) ) ;
+			}
+		} ) ;
+	}
+
+	if( clearDone ){
+
+		QObject::connect( clearBtn,&QPushButton::clicked,wrap,[ clearDone ](){
+
+			auto n = clearDone() ;
+
+			if( n > 0 ){
+
+				toast( QObject::tr( "Cleared %1 finished" ).arg( n ) ) ;
+			}
+		} ) ;
+	}
+
+	row->addWidget( label ) ;
+	row->addWidget( retryBtn ) ;
+	row->addWidget( clearBtn ) ;
+	row->addStretch( 1 ) ;
+
+	wrap->hide() ;
+
+	auto sync = [ t,wrap,label,retryBtn,clearBtn,retryFailed,clearDone ](){
 
 		int total = 0 ;
 		int done = 0 ;
@@ -263,16 +417,18 @@ QLabel * listSummary( QTableWidget * t,QWidget * parent )
 		}
 
 		label->setText( parts.join( QString::fromUtf8( "  \xc2\xb7  " ) ) ) ;
-		label->setVisible( total > 0 ) ;
+		retryBtn->setVisible( retryFailed && failed > 0 && running == 0 ) ;
+		clearBtn->setVisible( clearDone && done > 0 && running == 0 ) ;
+		wrap->setVisible( total > 0 ) ;
 	} ;
 
-	onTableChange( t,label,later( label,200,sync ) ) ;
+	onTableChange( t,wrap,later( wrap,200,sync ) ) ;
 
-	new Watch( label,{ QEvent::LanguageChange },sync ) ;
+	new Watch( wrap,{ QEvent::LanguageChange },sync ) ;
 
 	sync() ;
 
-	return label ;
+	return wrap ;
 }
 
 QLineEdit * tableFilter( QTableWidget * t,int column,QWidget * parent )
@@ -282,7 +438,13 @@ QLineEdit * tableFilter( QTableWidget * t,int column,QWidget * parent )
 	edit->setPlaceholderText( QObject::tr( "Search this folder" ) ) ;
 	edit->setAccessibleName( QObject::tr( "Search this folder" ) ) ;
 	edit->setClearButtonEnabled( true ) ;
-	edit->addAction( icon( "search",tokens().muted ),QLineEdit::LeadingPosition ) ;
+
+	auto searchAction = edit->addAction( icon( "search",tokens().muted ),QLineEdit::LeadingPosition ) ;
+
+	onThemeChanged( edit,[ searchAction ](){
+
+		searchAction->setIcon( icon( "search",tokens().muted ) ) ;
+	} ) ;
 
 	auto apply = [ t,edit,column ]( int first,int last ){
 
@@ -295,7 +457,21 @@ QLineEdit * tableFilter( QTableWidget * t,int column,QWidget * parent )
 			auto match = text.isEmpty() || ( item && item->text().contains( text,Qt::CaseInsensitive ) ) ;
 
 			t->setRowHidden( i,!match ) ;
+
+			// Hidden rows must never remain selected (prevents accidental deletion)
+			if( !match ){
+
+				for( int c = 0 ; c < t->columnCount() ; c++ ){
+
+					if( auto cell = t->item( i,c ) ){
+
+						cell->setSelected( false ) ;
+					}
+				}
+			}
 		}
+
+		refreshEmptyState( t ) ;
 	} ;
 
 	QObject::connect( edit,&QLineEdit::textChanged,t,[ t,apply ](){ apply( 0,t->rowCount() - 1 ) ; } ) ;
@@ -309,6 +485,16 @@ QLineEdit * tableFilter( QTableWidget * t,int column,QWidget * parent )
 	QObject::connect( t->model(),&QAbstractItemModel::rowsInserted,edit,[ apply ]( const QModelIndex&,int a,int b ){
 
 		apply( a,b ) ;
+	} ) ;
+
+	QObject::connect( t->model(),&QAbstractItemModel::rowsRemoved,edit,[ t ](){
+
+		refreshEmptyState( t ) ;
+	} ) ;
+
+	QObject::connect( t->model(),&QAbstractItemModel::modelReset,edit,[ t ](){
+
+		refreshEmptyState( t ) ;
 	} ) ;
 
 	auto clear = new QShortcut( QKeySequence( Qt::Key_Escape ),edit ) ;
@@ -404,8 +590,10 @@ namespace
 	class Activity : public QObject
 	{
 	public:
-		Activity( QWidget * window,QTableWidget * batch,QTableWidget * playlist ) :
-			QObject( window ),m_window( window ),m_batch( batch ),m_playlist( playlist )
+		Activity( QWidget * window,QTableWidget * batch,QTableWidget * playlist,
+			  std::function< void( const QString& ) > setTrayTooltip ) :
+			QObject( window ),m_window( window ),m_batch( batch ),m_playlist( playlist ),
+			m_setTrayTooltip( std::move( setTrayTooltip ) )
 		{
 			auto update = later( this,250,[ this ](){ this->update() ; } ) ;
 
@@ -470,19 +658,50 @@ namespace
 
 				m_taskbar.set( m_window,0,0 ) ;
 
+				if( m_setTrayTooltip ){
+
+					m_setTrayTooltip( QStringLiteral( "Media Downloader" ) ) ;
+				}
+
+				if( m_ownedTitle ){
+
+					m_ownedTitle = false ;
+					m_window->setWindowTitle( QStringLiteral( "Media Downloader" ) ) ;
+				}
+
 			}else if( known == 0 ){
 
 				m_taskbar.set( m_window,1,0 ) ;
+
+				if( m_setTrayTooltip ){
+
+					m_setTrayTooltip( QObject::tr( "Media Downloader - Downloading" ) ) ;
+				}
 			}else{
 				// Items without numbers yet count as not started
-				m_taskbar.set( m_window,2,qBound( 0.0,sum / count,100.0 ) ) ;
+				auto pct = qBound( 0.0,sum / count,100.0 ) ;
+
+				m_taskbar.set( m_window,2,pct ) ;
+
+				if( m_setTrayTooltip ){
+
+					m_setTrayTooltip( QObject::tr( "Media Downloader - %1%" ).arg( qRound( pct ) ) ) ;
+				}
+
+				if( g_basic.busy && count == 1 ){
+
+					m_ownedTitle = true ;
+					m_window->setWindowTitle( QString::number( qRound( pct ) ) + QString::fromUtf8( "% \xe2\x80\x94 Media Downloader" ) ) ;
+				}
 			}
 		}
 		QWidget * m_window ;
 		QTableWidget * m_batch ;
 		QTableWidget * m_playlist ;
+		std::function< void( const QString& ) > m_setTrayTooltip ;
 		Taskbar m_taskbar ;
 		bool m_busy = false ;
+		bool m_ownedTitle = false ;
 	} ;
 
 	class ShortcutSheet
@@ -518,11 +737,13 @@ namespace
 				{ "Ctrl+L",QObject::tr( "Go to the link box" ) },
 				{ "Ctrl+V",QObject::tr( "Paste a copied link, from anywhere" ) },
 				{ "Enter",QObject::tr( "Start the download" ) },
+				{ "Delete",QObject::tr( "Remove selected items" ) },
 				{ "Ctrl+F",QObject::tr( "Search the library" ) },
+				{ "F2 / F5",QObject::tr( "Rename or refresh in library" ) },
 				{ "Ctrl+,",QObject::tr( "Open settings" ) },
 				{ "Ctrl+S",QObject::tr( "Save settings" ) },
 				{ "Esc",QObject::tr( "Close a dialog" ) },
-				{ "Alt+Left",QObject::tr( "Back to the previous page" ) },
+				{ "Alt+Left / Right",QObject::tr( "Back or forward between pages" ) },
 				{ "F1",QObject::tr( "Show this list" ) } } ;
 
 			for( int i = 0 ; i < keys.size() ; i++ ){
@@ -562,7 +783,7 @@ namespace
 		}
 	} ;
 
-	// The mouse back button and Alt+Left go to the page that was open before
+	// The mouse back/forward buttons and Alt+Left/Right navigate page history
 	class History : public QObject
 	{
 	public:
@@ -570,9 +791,10 @@ namespace
 		{
 			QObject::connect( pages,&QTabWidget::currentChanged,this,[ this ]( int i ){
 
-				if( !m_goingBack && m_current >= 0 && m_current != i ){
+				if( !m_navigating && m_current >= 0 && m_current != i ){
 
 					m_back.append( m_current ) ;
+					m_forward.clear() ;
 
 					if( m_back.size() > 20 ){
 
@@ -587,28 +809,53 @@ namespace
 		}
 		void back()
 		{
-			if( m_back.isEmpty() ){
+			if( m_back.isEmpty() || hasActiveOverlay( m_pages->window() ) ){
 
 				return ;
 			}
 
-			m_goingBack = true ;
+			m_navigating = true ;
 
+			m_forward.append( m_current ) ;
 			m_pages->setCurrentIndex( m_back.takeLast() ) ;
 
-			m_goingBack = false ;
+			m_navigating = false ;
+		}
+		void forward()
+		{
+			if( m_forward.isEmpty() || hasActiveOverlay( m_pages->window() ) ){
+
+				return ;
+			}
+
+			m_navigating = true ;
+
+			m_back.append( m_current ) ;
+			m_pages->setCurrentIndex( m_forward.takeLast() ) ;
+
+			m_navigating = false ;
 		}
 		bool eventFilter( QObject * o,QEvent * e ) override
 		{
-			if( e->type() == QEvent::MouseButtonPress && static_cast< QMouseEvent * >( e )->button() == Qt::BackButton ){
+			if( e->type() == QEvent::MouseButtonPress ){
 
-				auto w = qobject_cast< QWidget * >( o ) ;
+				auto btn = static_cast< QMouseEvent * >( e )->button() ;
 
-				if( w && w->window() == m_pages->window() ){
+				if( btn == Qt::BackButton || btn == Qt::ForwardButton ){
 
-					this->back() ;
+					auto w = qobject_cast< QWidget * >( o ) ;
 
-					return true ;
+					if( w && w->window() == m_pages->window() && !hasActiveOverlay( m_pages->window() ) ){
+
+						if( btn == Qt::BackButton ){
+
+							this->back() ;
+						}else{
+							this->forward() ;
+						}
+
+						return true ;
+					}
 				}
 			}
 
@@ -617,8 +864,9 @@ namespace
 	private:
 		QTabWidget * m_pages ;
 		QList< int > m_back ;
+		QList< int > m_forward ;
 		int m_current ;
-		bool m_goingBack = false ;
+		bool m_navigating = false ;
 	} ;
 }
 
@@ -638,13 +886,14 @@ void reportBasicProgress( bool busy,double percent )
 }
 
 void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTableWidget * playlist,
-		    const QList< QLineEdit * >& links,const QList< QAbstractButton * >& adds )
+		    const QList< QLineEdit * >& links,const QList< QAbstractButton * >& adds,
+		    const std::function< void( const QString& ) >& setTrayTooltip )
 {
 	auto host = pages->parentWidget() ;
 
 	g_toast = new Toast( host ) ;
 
-	new Activity( window,batch,playlist ) ;
+	new Activity( window,batch,playlist,setTrayTooltip ) ;
 
 	auto history = new History( pages ) ;
 
@@ -678,11 +927,23 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 
 	shortcut( QKeySequence( Qt::Key_F1 ),[ sheet ](){ sheet->setVisible( sheet->isHidden() ) ; } ) ;
 
-	shortcut( QKeySequence( "Ctrl+," ),[ pages ](){ pages->setCurrentIndex( 4 ) ; } ) ;
+	shortcut( QKeySequence( "Ctrl+," ),[ window,pages ](){
+
+		if( !hasActiveOverlay( window ) ){
+
+			pages->setCurrentIndex( 4 ) ;
+		}
+	} ) ;
 
 	shortcut( QKeySequence( "Alt+Left" ),[ history ](){ history->back() ; } ) ;
+	shortcut( QKeySequence( "Alt+Right" ),[ history ](){ history->forward() ; } ) ;
 
-	shortcut( QKeySequence( "Ctrl+L" ),[ links,linkPage ](){
+	shortcut( QKeySequence( "Ctrl+L" ),[ window,links,linkPage ](){
+
+		if( hasActiveOverlay( window ) ){
+
+			return ;
+		}
 
 		auto e = links[ linkPage() ] ;
 
@@ -694,7 +955,12 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 	} ) ;
 
 	// Text boxes keep their own Ctrl+V, this one only runs while none of them has the focus
-	shortcut( QKeySequence::Paste,[ pages,links,adds ](){
+	shortcut( QKeySequence::Paste,[ window,pages,links,adds ](){
+
+		if( hasActiveOverlay( window ) ){
+
+			return ;
+		}
 
 		auto i = pages->currentIndex() ;
 
@@ -703,14 +969,41 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 			return ;
 		}
 
-		auto link = webLink( QApplication::clipboard()->text() ) ;
-
 		auto e = links[ i ] ;
 
 		if( !e->isVisible() || !e->isEnabled() ){
 
 			return ;
 		}
+
+		auto raw = QApplication::clipboard()->text() ;
+		auto add = adds.value( i ) ;
+
+		// Batch supports pasting multiple links at once
+		if( i == 1 && add && add->isVisible() && add->isEnabled() ){
+
+			auto all = webLinks( raw ) ;
+
+			if( all.isEmpty() ){
+
+				toast( QObject::tr( "Copy a link first" ) ) ;
+				return ;
+			}
+
+			e->setText( all.join( ' ' ) ) ;
+			add->click() ;
+
+			if( all.size() > 1 ){
+
+				toast( QObject::tr( "Added %1 links" ).arg( all.size() ) ) ;
+			}else{
+				toast( QObject::tr( "Added to the list" ) ) ;
+			}
+
+			return ;
+		}
+
+		auto link = webLink( raw ) ;
 
 		if( link.isEmpty() ){
 
@@ -721,8 +1014,6 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 
 		e->setText( link ) ;
 		e->setFocus( Qt::ShortcutFocusReason ) ;
-
-		auto add = adds.value( i ) ;
 
 		if( add && add->isVisible() && add->isEnabled() ){
 

@@ -850,7 +850,7 @@ namespace utility
 	enum class mainWindowKeyCombo{ CTRL_D,CTRL_A,ENTER } ;
 
 	template< typename Table >
-	inline void keyPressed( Table& table,utility::mainWindowKeyCombo m )
+	inline void keyPressed( Table& table,utility::mainWindowKeyCombo m,int firstRow = 0 )
 	{
 		if( m == utility::mainWindowKeyCombo::CTRL_A ){
 
@@ -858,11 +858,19 @@ namespace utility
 
 			auto first = table.startPosition() ;
 
-			for( int row = 0 ; row < t.rowCount() ; row++ ){
+			for( int row = firstRow ; row < t.rowCount() ; row++ ){
+
+				if( t.isRowHidden( row ) ){
+
+					continue ;
+				}
 
 				for( int column = first ; column < t.columnCount() ; column++ ){
 
-					t.item( row,column )->setSelected( true ) ;
+					if( auto item = t.item( row,column ) ){
+
+						item->setSelected( true ) ;
+					}
 				}
 			}
 
@@ -873,15 +881,22 @@ namespace utility
 	}
 
 	template< typename Function >
-	void removeAllSelected( QTableWidget& t,Function function )
+	void removeAllSelected( QTableWidget& t,Function function,int firstRow = 0 )
 	{
 		std::vector< int > selected ;
 
 		auto col = t.columnCount() - 1 ;
 
-		for( int i = 0 ; i < t.rowCount() ; i++ ){
+		for( int i = firstRow ; i < t.rowCount() ; i++ ){
 
-			if( t.item( i,col )->isSelected() ){
+			if( t.isRowHidden( i ) ){
+
+				continue ;
+			}
+
+			auto item = t.item( i,col ) ;
+
+			if( item && item->isSelected() ){
 
 				selected.emplace_back( i ) ;
 			}
@@ -1054,11 +1069,9 @@ namespace utility
 
 		auto a = dynamic_cast< QMouseEvent * >( event ) ;
 
-		if( a ){
+		if( a && event->type() == QEvent::MouseButtonPress && a->button() == Qt::RightButton ){
 
-			auto b = a->buttons() & Qt::MouseButton::RightButton ;
-
-			if( event->type() && b ){
+			if( true ){
 
 				std::unique_ptr< QMenu > menu( textEdit->createStandardContextMenu() ) ;
 
@@ -2540,7 +2553,7 @@ namespace utility
 				engine.runCommandOnDownloadedFile( fileNames ) ;
 			}
 
-			if( f.done() ){
+			if( f.done() && table.noneAreRunning() ){
 
 				auto a = s.commandWhenAllFinished() ;
 
@@ -2548,9 +2561,12 @@ namespace utility
 
 					auto args = util::splitPreserveQuotes( a ) ;
 
-					auto exe = args.takeAt( 0 ) ;
+					if( !args.isEmpty() ){
 
-					QProcess::startDetached( exe,args ) ;
+						auto exe = args.takeAt( 0 ) ;
+
+						QProcess::startDetached( exe,args ) ;
+					}
 				}
 			}
 		}

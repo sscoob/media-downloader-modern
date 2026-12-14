@@ -506,7 +506,10 @@ void tableWidget::removeAllSelected()
 {
 	utility::removeAllSelected( m_table,[ this ]( int row ){
 
-		this->removeRow( row ) ;
+		if( row >= 0 && static_cast< size_t >( row ) < m_items.size() && !m_items[ static_cast< size_t >( row ) ].banner ){
+
+			this->removeRow( row ) ;
+		}
 	} ) ;
 }
 
@@ -543,7 +546,14 @@ void tableWidget::hideRow( int row )
 
 bool tableWidget::isSelected( int row ) const
 {
-	return m_table.item( row,m_init )->isSelected() ;
+	if( row < 0 || row >= m_table.rowCount() || m_table.isRowHidden( row ) ){
+
+		return false ;
+	}
+
+	auto item = m_table.item( row,m_init ) ;
+
+	return item && item->isSelected() ;
 }
 
 std::vector< int > tableWidget::selectedRows() const
@@ -621,7 +631,16 @@ bool tableWidget::containsHiddenRows()
 
 bool tableWidget::allFinishedWithSuccess()
 {
+	bool any = false ;
+
 	for( int i = 0 ; i < m_table.rowCount() ; i++ ){
+
+		if( static_cast< size_t >( i ) < m_items.size() && m_items[ static_cast< size_t >( i ) ].banner ){
+
+			continue ;
+		}
+
+		any = true ;
 
 		if( !reportFinished::finishedStatus::finishedWithSuccess( this->runningState( i ) ) ){
 
@@ -629,7 +648,7 @@ bool tableWidget::allFinishedWithSuccess()
 		}
 	}
 
-	return true ;
+	return any ;
 }
 
 int tableWidget::finishWithSuccess()
@@ -695,11 +714,6 @@ QString tableWidget::completeProgress( int firstRow )
 	auto d = QString::number( completed ) ;
 	auto e = QString::number( errored ) ;
 	auto f = QString::number( cancelled ) ;
-
-	if( a.startsWith( "100" ) ){
-
-		a = "100" ;
-	}
 
 	return QObject::tr( "Completed: %1, Running: %2, Not Started: %3, Succeeded: %4, Failed: %5, Cancelled: %6" ).arg( a,b,c,d,e,f ) ;
 }

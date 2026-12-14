@@ -23,6 +23,7 @@
 #include "context.hpp"
 #include <QString>
 #include <QStringList>
+#include <QDateTime>
 #include <QDir>
 
 #include "settings.h"
@@ -51,7 +52,7 @@ public:
 	void textAlignmentChanged( Qt::LayoutDirection ) ;
 private:
 signals:
-	void addEntrySignal( const directoryEntries::iter& ) ;
+	void addEntrySignal( const directoryEntries::iter&,quint64 ) ;
 private:
 	class iter
 	{
@@ -82,6 +83,8 @@ private:
 	private:
 		std::vector< int > m_entries ;
 	} ;
+	void openSelected() ;
+	void promptRenameSelected() ;
 	void deleteEntries( library::iter ) ;
 	bool hasMultipleSelections() ;
 	bool deletePath( const QString& ) ;
@@ -89,9 +92,9 @@ private:
 	void renameFile( int ) ;
 	void deleteEntry( int ) ;
 	void deleteAll() ;
-	void addEntrySlot( const directoryEntries::iter& ) ;
+	void addEntrySlot( const directoryEntries::iter&,quint64 ) ;
 	void cxMenuRequested( QPoint ) ;
-	void arrangeAndShow() ;
+	void arrangeAndShow( quint64 ) ;
 	void arrangeEntries( int ) ;
 	void showContents( const QString& ) ;
 	void moveUp() ;
@@ -99,6 +102,9 @@ private:
 	const Context& m_ctx ;
 	settings& m_settings ;
 	std::atomic_bool m_continue ;
+	quint64 m_generation = 0 ;
+	QString m_lastLoadedPath ;
+	QDateTime m_lastFolderMtime ;
 	Ui::MainWindow& m_ui ;
 	tableMiniWidget< directoryEntries::ICON,2 > m_table ;
 	QString m_downloadFolder ;

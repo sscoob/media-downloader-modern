@@ -189,7 +189,7 @@ QMenu * translator::addMenu( QMenu * m,translator::entry e,bool permanentEntry )
 
 	if( permanentEntry ){
 
-		m_menus.emplace_back( m,e.move() ) ;
+		m_menus.emplace_back( menu,e.move() ) ;
 	}
 
 	return menu ;

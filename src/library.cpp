@@ -22,6 +22,8 @@
 #include "mainwindow.h"
 
 #include <QDir>
+#include <QPointer>
+#include <QShortcut>
 
 library::library( const Context& ctx ) :
 	m_ctx( ctx ),
@@ -154,6 +156,11 @@ library::library( const Context& ctx ) :
 
 		Q_UNUSED( column )
 
+		if( row < 0 || row >= m_table.rowCount() ){
+
+			return ;
+		}
+
 		auto s = m_table.item( row,1 ).text() ;
 
 		if( m_table.stuffAt( row ) == directoryEntries::ICON::FOLDER ){
@@ -163,6 +170,39 @@ library::library( const Context& ctx ) :
 			this->showContents( m_currentPath ) ;
 		}else{
 			m_ctx.Engines().openUrls( QDir( m_currentPath ).filePath( s ) ) ;
+		}
+	} ) ;
+
+	auto bindKey = [ this ]( const QKeySequence& key,std::function< void() > fn ){
+
+		auto sc = new QShortcut( key,m_ui.tableWidgetLibrary ) ;
+		sc->setContext( Qt::WidgetShortcut ) ;
+		connect( sc,&QShortcut::activated,this,std::move( fn ) ) ;
+	} ;
+
+	bindKey( QKeySequence( Qt::Key_F2 ),[ this ](){ this->promptRenameSelected() ; } ) ;
+	bindKey( QKeySequence( Qt::Key_Delete ),[ this ](){ this->keyPressed( utility::mainWindowKeyCombo::CTRL_D ) ; } ) ;
+	bindKey( QKeySequence( Qt::Key_Backspace ),[ this ](){ this->moveUp() ; } ) ;
+	bindKey( QKeySequence( Qt::Key_Return ),[ this ](){ this->openSelected() ; } ) ;
+	bindKey( QKeySequence( Qt::Key_Enter ),[ this ](){ this->openSelected() ; } ) ;
+
+	auto f5 = new QShortcut( QKeySequence( Qt::Key_F5 ),m_ui.tabLibrary ) ;
+	f5->setContext( Qt::WidgetWithChildrenShortcut ) ;
+	connect( f5,&QShortcut::activated,this,[ this ](){
+
+		if( m_ui.pbLibraryRefresh->isEnabled() ){
+
+			this->showContents( m_currentPath ) ;
+		}
+	} ) ;
+
+	auto altUp = new QShortcut( QKeySequence( "Alt+Up" ),m_ui.tabLibrary ) ;
+	altUp->setContext( Qt::WidgetWithChildrenShortcut ) ;
+	connect( altUp,&QShortcut::activated,this,[ this ](){
+
+		if( m_ui.pbLibraryUp->isEnabled() ){
+
+			this->moveUp() ;
 		}
 	} ) ;
 }
@@ -210,7 +250,26 @@ void library::retranslateUi()
 
 void library::tabEntered()
 {
-	if( m_settings.enableLibraryTab() && m_table.rowCount() == 0 ){
+	if( !m_settings.enableLibraryTab() ){
+
+		return ;
+	}
+
+	auto configured = QDir::fromNativeSeparators( m_settings.downloadFolder() ) ;
+
+	if( configured != m_downloadFolder ){
+
+		if( QDir::cleanPath( m_currentPath ) == QDir::cleanPath( m_downloadFolder ) ){
+
+			m_currentPath = configured ;
+		}
+
+		m_downloadFolder = configured ;
+	}
+
+	auto mtime = QFileInfo( m_currentPath ).lastModified() ;
+
+	if( m_table.rowCount() == 0 || m_lastLoadedPath != m_currentPath || mtime != m_lastFolderMtime ){
 
 		this->showContents( m_currentPath ) ;
 	}
@@ -219,6 +278,58 @@ void library::tabEntered()
 void library::tabExited()
 {
 	m_continue = false ;
+	m_generation++ ;
+}
+
+void library::openSelected()
+{
+	auto row = m_table.currentRow() ;
+
+	if( row < 0 || row >= m_table.rowCount() || m_table.get().isRowHidden( row ) ){
+
+		return ;
+	}
+
+	auto s = m_table.item( row,1 ).text() ;
+
+	if( m_table.stuffAt( row ) == directoryEntries::ICON::FOLDER ){
+
+		m_currentPath = QDir( m_currentPath ).filePath( s ) ;
+
+		this->showContents( m_currentPath ) ;
+	}else{
+		m_ctx.Engines().openUrls( QDir( m_currentPath ).filePath( s ) ) ;
+	}
+}
+
+void library::promptRenameSelected()
+{
+	auto row = m_table.currentRow() ;
+
+	if( row < 0 || row >= m_table.rowCount() || m_table.get().isRowHidden( row ) || this->hasMultipleSelections() ){
+
+		return ;
+	}
+
+	if( m_table.stuffAt( row ) == directoryEntries::ICON::FILE ){
+
+		m_ui.labelLibrarySetNewFileName->setText( tr( "Rename File To Below Text" ) ) ;
+	}else{
+		m_ui.labelLibrarySetNewFileName->setText( tr( "Rename Folder To Below Text" ) ) ;
+	}
+
+	m_ui.pbLibrarySetNewFileName->setObjectName( "Rename" ) ;
+	m_ui.pbLibrarySetNewFileName->setText( tr( "Rename" ) ) ;
+	m_ui.pbLibraryCancelRename->setText( tr( "Cancel" ) ) ;
+
+	auto name = m_table.item( row,1 ).text() ;
+
+	m_ui.plainTextLibrarySetNewName->setPlainText( name ) ;
+	m_ui.plainTextLibrarySetNewName->moveCursor( QTextCursor::End ) ;
+	m_ui.plainTextLibrarySetNewName->setReadOnly( false ) ;
+	m_ui.plainTextLibrarySetNewName->setFocus() ;
+
+	this->setRenameUiVisible( true ) ;
 }
 
 void library::textAlignmentChanged( Qt::LayoutDirection )
@@ -249,6 +360,15 @@ bool library::deletePath( const QString& m )
 
 	QFileInfo mm( m ) ;
 
+#ifdef Q_OS_WIN
+	// On Windows, directory symlinks and NTFS junctions are directories and require RemoveDirectoryW
+	if( mm.isDir() ){
+
+		directoryManager::removeDirectory( m,m_continue ) ;
+	}else{
+		QFile::remove( m ) ;
+	}
+#else
 	if( mm.isSymLink() ){
 
 		QFile::remove( m ) ;
@@ -259,6 +379,7 @@ bool library::deletePath( const QString& m )
 	}else{
 		QFile::remove( m ) ;
 	}
+#endif
 
 	mm.refresh() ;
 
@@ -323,6 +444,11 @@ void library::setRenameUiVisible( bool e )
 
 void library::renameFile( int row )
 {
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return ;
+	}
+
 	auto nn = m_ui.plainTextLibrarySetNewName->toPlainText() ;
 
 	auto& item = m_table.item( row,1 ) ;
@@ -333,6 +459,11 @@ void library::renameFile( int row )
 void library::keyPressed( utility::mainWindowKeyCombo m )
 {
 	if( m == utility::mainWindowKeyCombo::CTRL_D ){
+
+		if( m_table.selectedRows().empty() ){
+
+			return ;
+		}
 
 		auto a = tr( "Are You Sure You Want To Delete Selected Items?" ) ;
 
@@ -354,6 +485,11 @@ void library::keyPressed( utility::mainWindowKeyCombo m )
 
 void library::deleteEntry( int row )
 {
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return ;
+	}
+
 	if( m_table.isSelected( row ) ){
 
 		m_continue = true ;
@@ -446,15 +582,20 @@ void library::addItem( const directoryEntries::iter& s )
 	item.setFont( m_ctx.mainWidget().font() ) ;
 }
 
-void library::addEntrySlot( const directoryEntries::iter& s )
+void library::addEntrySlot( const directoryEntries::iter& s,quint64 gen )
 {
+	if( gen != m_generation ){
+
+		return ;
+	}
+
 	if( s.hasNext() && m_continue ){
 
 		this->addItem( s ) ;
 
 		m_table.setLastRow() ;
 
-		emit this->addEntrySignal( s.next() ) ;
+		emit this->addEntrySignal( s.next(),gen ) ;
 	}else{
 		m_table.setLastRow() ;
 
@@ -576,8 +717,13 @@ void library::cxMenuRequested( QPoint )
 	m.exec( QCursor::pos() ) ;
 }
 
-void library::arrangeAndShow()
+void library::arrangeAndShow( quint64 gen )
 {
+	if( gen != m_generation ){
+
+		return ;
+	}
+
 	if( m_settings.libraryArrangeAscending() ){
 
 		if( m_settings.libraryArrangeByDate() ){
@@ -599,7 +745,7 @@ void library::arrangeAndShow()
 
 	m_directoryEntries.join( m_settings.libraryShowFolderFirst() ) ;
 
-	this->addEntrySlot( m_directoryEntries.Iter() ) ;
+	this->addEntrySlot( m_directoryEntries.Iter(),gen ) ;
 }
 
 namespace Library
@@ -663,7 +809,7 @@ void library::arrangeEntries( int )
 
 		m_continue = true ;
 
-		this->arrangeAndShow() ;
+		this->arrangeAndShow( ++m_generation ) ;
 	} ) ;
 
 	m.exec( QCursor::pos() ) ;
@@ -680,28 +826,40 @@ void library::showContents( const QString& path )
 	m_ui.pbLibraryCancel->setEnabled( true ) ;
 
 	m_continue = true ;
+	const auto gen = ++m_generation ;
+	m_lastLoadedPath = path ;
+	m_lastFolderMtime = QFileInfo( path ).lastModified() ;
 
 	class meaw
 	{
 	public:
-		meaw( library& library,const QString& path ) :
-			m_parent( library ),
-			m_path( path )
+		meaw( library * lib,const QString& path,quint64 gen ) :
+			m_parent( lib ),
+			m_path( path ),
+			m_gen( gen )
 		{
 		}
-		void bg()
+		directoryEntries bg()
 		{
-			auto& m = m_parent.m_continue ;
-			m_parent.m_directoryEntries = directoryManager::readAll( m_path,m ) ;
+			std::atomic_bool keepGoing( true ) ;
+			return directoryManager::readAll( m_path,keepGoing ) ;
 		}
-		void fg()
+		void fg( directoryEntries entries )
 		{
-			m_parent.arrangeAndShow() ;
+			if( m_parent && m_parent->m_generation == m_gen && m_parent->m_continue ){
+
+				m_parent->m_directoryEntries = std::move( entries ) ;
+				m_parent->arrangeAndShow( m_gen ) ;
+			}else if( m_parent && m_parent->m_generation == m_gen ){
+
+				m_parent->enableAll() ;
+			}
 		}
 	private:
-		library& m_parent ;
+		QPointer< library > m_parent ;
 		QString m_path ;
+		quint64 m_gen ;
 	} ;
 
-	utils::qthread::run( meaw( *this,path ) ) ;
+	utils::qthread::run( meaw( this,path,gen ) ) ;
 }

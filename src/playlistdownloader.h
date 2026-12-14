@@ -94,6 +94,9 @@ public:
 	void gotEvent( const utility::event& ) ;
 	void updateEnginesList( const QStringList& ) ;
 	void clipboardData( const QString& ) ;
+	int retryFailed() ;
+	int clearFinished() ;
+	bool hasRunning() ;
 private:
 signals:
 	void networkDataSignal( utility::networkReply ) ;
@@ -220,6 +223,7 @@ private:
 		void clear()
 		{
 			m_progress.clear() ;
+			m_time = 0 ;
 			m_timer.reset() ;
 		}
 		void setBanner( const QString& s )
@@ -237,7 +241,7 @@ private:
 		tableWidget& m_table ;
 		QString m_txt ;
 		QString m_progress ;
-		qint64 m_time ;
+		qint64 m_time = 0 ;
 		engines::engine::baseEngine::timer m_timer ;
 	} ;
 

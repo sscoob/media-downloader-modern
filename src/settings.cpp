@@ -117,9 +117,14 @@ void settings::addToHistory( QSettings& settings,
 			     const QString& input,
 			     int max )
 {
+	if( max <= 0 ){
+
+		return ;
+	}
+
 	if( !input.isEmpty() && !history.contains( input ) ){
 
-		if( history.size() == max ){
+		while( history.size() >= max ){
 
 			history.removeLast() ;
 		}
@@ -1067,7 +1072,7 @@ double settings::highDpiScalingFactorValue()
 {
 	auto m = this->getOption( "HighDpiScalingFactorValue",1.0 ) ;
 
-	if( m == 0.0 ){
+	if( m < 0.5 || m > 4.0 ){
 
 		return 1.0 ;
 	}else{
@@ -1222,6 +1227,11 @@ void settings::runCommandOnSuccessfulDownload( const QString& s,
 	if( !m.isEmpty() && e.size() ){
 
 		auto args = util::splitPreserveQuotes( m ) ;
+
+		if( args.isEmpty() ){
+
+			return ;
+		}
 
 		auto exe = args.at( 0 ) ;
 

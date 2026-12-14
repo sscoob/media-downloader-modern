@@ -319,7 +319,15 @@ void basicdownloader::listRequested( const QByteArray& a,int id )
 }
 
 void basicdownloader::list()
-{	
+{
+	auto url = m_ui.lineEditURL->text().trimmed() ;
+	auto urls = util::splitPreserveQuotes( url ) ;
+
+	if( urls.isEmpty() ){
+
+		return ;
+	}
+
 	m_tableList.setEnabled( false ) ;
 
 	m_tableList.setVisible( true ) ;
@@ -328,9 +336,7 @@ void basicdownloader::list()
 
 	m_optionsList.clear() ;
 
-	auto url = m_ui.lineEditURL->text() ;
-
-	const auto& backend = this->defaultEngine() ;
+	const auto& backend = this->defaultEngine( url ) ;
 
 	const auto& engine = backend.engine ;
 
@@ -340,7 +346,7 @@ void basicdownloader::list()
 
 	engine.updateCmdOptions( args ) ;
 
-	args.append( url.split( ' ' ) ) ;
+	args.append( urls ) ;
 
 	auto mm = m_ui.lineEditOptions->text() ;
 
@@ -403,14 +409,10 @@ void basicdownloader::setContextMenuForDirectUrl()
 
 void basicdownloader::download( const QString& url )
 {
-	if( url.isEmpty() ){
+	if( url.trimmed().isEmpty() ){
 
 		return ;
 	}
-
-	m_settings.setLastUsedOption( m_ui.cbEngineType->currentText(),
-				      m_ui.lineEditOptions->text(),
-				      settings::tabName::basic ) ;
 
 	auto m = util::splitPreserveQuotes( url ) ;
 
@@ -421,6 +423,15 @@ void basicdownloader::download( const QString& url )
 			m.removeAt( 0 ) ;
 		}
 	}
+
+	if( m.isEmpty() ){
+
+		return ;
+	}
+
+	m_settings.setLastUsedOption( m_ui.cbEngineType->currentText(),
+				      m_ui.lineEditOptions->text(),
+				      settings::tabName::basic ) ;
 
 	const auto& engine = this->defaultEngine( url ) ;
 
@@ -517,9 +528,10 @@ void basicdownloader::run( const basicdownloader::engine& eng,
 		{
 			m_parent.enableAll() ;
 
+			m_parent.m_ui.pbCancel->setProperty( "modernListOnly",false ) ;
 			m_parent.m_ui.pbCancel->setEnabled( false ) ;
 
-			if( this->nameTooLongError( m ) ){
+			if( !m_parent.m_retriedShortName && this->nameTooLongError( m ) ){
 
 				auto path = m_parent.m_ctx.Settings().downloadFolder() ;
 
@@ -527,11 +539,14 @@ void basicdownloader::run( const basicdownloader::engine& eng,
 
 				if( !name.isEmpty() ){
 
+					m_parent.m_retriedShortName = true ;
 					m_parent.m_retryOutputTemplate = utility::shortFileNameTemplate( name ) ;
 					m_parent.download( m_parent.m_ui.lineEditURL->text() ) ;
 					return ;
 				}
 			}
+
+			m_parent.m_retriedShortName = false ;
 
 			if( m_getList ){
 
@@ -570,6 +585,7 @@ void basicdownloader::run( const basicdownloader::engine& eng,
 		{
 			m_parent.disableAll() ;
 
+			m_parent.m_ui.pbCancel->setProperty( "modernListOnly",m_getList ) ;
 			m_parent.m_ui.pbCancel->setEnabled( true ) ;
 		}
 		bool addData( const QByteArray& e )
@@ -717,6 +733,10 @@ void basicdownloader::disableAll()
 
 void basicdownloader::exiting()
 {
+	if( m_ui.pbCancel->isEnabled() ){
+
+		m_ui.pbCancel->click() ;
+	}
 }
 
 void basicdownloader::textAlignmentChanged( Qt::LayoutDirection m )

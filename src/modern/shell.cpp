@@ -12,6 +12,8 @@
 #include <QButtonGroup>
 #include <QDropEvent>
 #include <QEvent>
+#include <QFile>
+#include <QFileInfo>
 #include <QMimeData>
 #include <QPainter>
 #include <QTabBar>
@@ -149,6 +151,28 @@ namespace
 				b->setAccessibleName( this->name( i ) ) ;
 			}
 		}
+		// An orange dot on Download page while a single download runs
+		void watchBasicDownload( int page,QPushButton * cancel )
+		{
+			auto b = m_buttons[ page ] ;
+
+			auto dot = std::make_shared< Ease * >() ;
+
+			*dot = new Ease( b,steady,[ b,dot ](){
+
+				b->setProperty( "badge",( *dot )->value() ) ;
+				b->update() ;
+			} ) ;
+
+			auto sync = [ cancel,dot ](){
+
+				auto running = cancel->isEnabled() && !cancel->property( "modernListOnly" ).toBool() ;
+
+				( *dot )->to( running ) ;
+			} ;
+
+			new Watch( cancel,{ QEvent::EnabledChange },sync ) ;
+		}
 		// An orange dot while the page has downloads running
 		void watchDownloads( int page,QTableWidget * table )
 		{
@@ -265,27 +289,106 @@ namespace
 
 	QPointer< Sidebar > g_sidebar ;
 
-	// A link dropped anywhere on the window lands in the link box of the current page
+	// Visual overlay shown while dragging link(s) over the window
+	class DropBanner : public QWidget
+	{
+	public:
+		DropBanner( QWidget * host ) : QWidget( host ),m_host( host )
+		{
+			this->setAttribute( Qt::WA_TransparentForMouseEvents ) ;
+			this->hide() ;
+
+			new Watch( host,{ QEvent::Resize },[ this ](){
+
+				if( this->isVisible() ){
+
+					this->setGeometry( m_host->rect() ) ;
+				}
+			} ) ;
+		}
+		void showHint( const QString& text )
+		{
+			m_text = text ;
+			this->setGeometry( m_host->rect() ) ;
+			this->show() ;
+			this->raise() ;
+			this->update() ;
+		}
+	protected:
+		void paintEvent( QPaintEvent * ) override
+		{
+			const auto& t = tokens() ;
+
+			QPainter p( this ) ;
+
+			p.setRenderHint( QPainter::Antialiasing ) ;
+
+			auto shade = t.window ;
+			shade.setAlpha( 190 ) ;
+			p.fillRect( this->rect(),shade ) ;
+
+			auto r = QRectF( this->rect() ).adjusted( 24,24,-24,-24 ) ;
+			QPen pen( t.accent,2,Qt::DashLine ) ;
+			p.setPen( pen ) ;
+			auto fill = t.accent ;
+			fill.setAlpha( 20 ) ;
+			p.setBrush( fill ) ;
+			p.drawRoundedRect( r,18,18 ) ;
+
+			auto f = this->font() ;
+			f.setPointSizeF( f.pointSizeF() + 3 ) ;
+			f.setWeight( QFont::DemiBold ) ;
+			p.setFont( f ) ;
+			p.setPen( t.text ) ;
+			p.drawText( r,Qt::AlignCenter,m_text ) ;
+		}
+	private:
+		QWidget * m_host ;
+		QString m_text ;
+	} ;
+
+	// Links (or a .txt file of links) dropped anywhere on the window land in the right page
 	class Drop : public QObject
 	{
 	public:
-		Drop( QWidget * window,Ui::MainWindow& ui ) : QObject( window ),m_ui( ui )
+		Drop( QWidget * window,Ui::MainWindow& ui ) :
+			QObject( window ),m_window( window ),m_ui( ui ),m_banner( new DropBanner( ui.centralWidget ) )
 		{
 			window->setAcceptDrops( true ) ;
 			window->installEventFilter( this ) ;
 		}
 		bool eventFilter( QObject *,QEvent * e ) override
 		{
+			if( e->type() == QEvent::DragLeave ){
+
+				m_banner->hide() ;
+				return false ;
+			}
+
 			// Every move over a child is asked again, else the drop is refused there
 			if( e->type() == QEvent::DragEnter || e->type() == QEvent::DragMove || e->type() == QEvent::Drop ){
 
-				auto d    = static_cast< QDropEvent * >( e ) ;
-				auto link = this->link( *d->mimeData() ) ;
+				if( hasActiveOverlay( m_window ) ){
 
-				auto target = this->target() ;
+					m_banner->hide() ;
+					return false ;
+				}
 
-				if( link.isEmpty() || !target->isEnabled() || target->isHidden() ){
+				auto d     = static_cast< QDropEvent * >( e ) ;
+				auto links = this->extractLinks( *d->mimeData() ) ;
 
+				if( links.isEmpty() ){
+
+					m_banner->hide() ;
+					return false ;
+				}
+
+				auto toBatch = links.size() > 1 || m_ui.tabWidget->currentIndex() == 1 ;
+				auto target  = toBatch ? m_ui.lineEditBDUrl : this->target() ;
+
+				if( !target->isEnabled() || target->isHidden() ){
+
+					m_banner->hide() ;
 					return false ;
 				}
 
@@ -294,7 +397,14 @@ namespace
 
 				if( e->type() == QEvent::Drop ){
 
-					this->dropped( link ) ;
+					m_banner->hide() ;
+					this->dropped( links,toBatch ) ;
+				}else{
+					auto hint = links.size() > 1
+						? QObject::tr( "Drop %1 links to add to Batch" ).arg( links.size() )
+						: ( toBatch ? QObject::tr( "Drop link to add to Batch" ) : QObject::tr( "Drop link to download" ) ) ;
+
+					m_banner->showHint( hint ) ;
 				}
 
 				return true ;
@@ -303,11 +413,51 @@ namespace
 			return false ;
 		}
 	private:
-		QString link( const QMimeData& m ) const
+		QStringList extractLinks( const QMimeData& m ) const
 		{
-			auto text = m.hasUrls() && !m.urls().isEmpty() ? m.urls().first().toString() : m.text() ;
+			QStringList out ;
 
-			return webLink( text ) ;
+			if( m.hasUrls() ){
+
+				for( const auto& u : m.urls() ){
+
+					if( u.isLocalFile() ){
+
+						auto path = u.toLocalFile() ;
+						QFileInfo fi( path ) ;
+
+						if( fi.isFile() && fi.suffix().compare( "txt",Qt::CaseInsensitive ) == 0 && fi.size() <= 1024 * 1024 ){
+
+							QFile f( path ) ;
+
+							if( f.open( QIODevice::ReadOnly | QIODevice::Text ) ){
+
+								for( const auto& l : webLinks( QString::fromUtf8( f.readAll() ) ) ){
+
+									if( !out.contains( l ) ){
+
+										out.append( l ) ;
+									}
+								}
+							}
+						}
+					}else{
+						auto l = webLink( u.toString() ) ;
+
+						if( !l.isEmpty() && !out.contains( l ) ){
+
+							out.append( l ) ;
+						}
+					}
+				}
+			}
+
+			if( out.isEmpty() && m.hasText() ){
+
+				out = webLinks( m.text() ) ;
+			}
+
+			return out ;
 		}
 		// The link box a drop goes to, pages without one use the first page
 		QLineEdit * target() const
@@ -322,17 +472,40 @@ namespace
 
 			return page == 1 ? m_ui.lineEditBDUrl : page == 2 ? m_ui.lineEditPLUrl : m_ui.lineEditURL ;
 		}
-		void dropped( const QString& link )
+		void dropped( const QStringList& links,bool toBatch )
 		{
+			if( toBatch ){
+
+				m_ui.tabWidget->setCurrentIndex( 1 ) ;
+				m_ui.lineEditBDUrl->setText( links.join( ' ' ) ) ;
+				m_ui.lineEditBDUrl->setFocus() ;
+
+				if( m_ui.pbBDAdd->isVisible() && m_ui.pbBDAdd->isEnabled() ){
+
+					m_ui.pbBDAdd->click() ;
+
+					if( links.size() > 1 ){
+
+						toast( QObject::tr( "Added %1 links" ).arg( links.size() ) ) ;
+					}else{
+						toast( QObject::tr( "Added to the list" ) ) ;
+					}
+				}
+
+				return ;
+			}
+
 			if( m_ui.tabWidget->currentIndex() > 2 ){
 
 				m_ui.tabWidget->setCurrentIndex( 0 ) ;
 			}
 
-			this->edit()->setText( link ) ;
+			this->edit()->setText( links.first() ) ;
 			this->edit()->setFocus() ;
 		}
+		QWidget * m_window ;
 		Ui::MainWindow& m_ui ;
+		DropBanner * m_banner ;
 	} ;
 
 #ifdef Q_OS_WIN
@@ -362,7 +535,7 @@ namespace
 #endif
 }
 
-void buildShell( QWidget * window,Ui::MainWindow& ui,const std::function< void() >& openFolder )
+void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions )
 {
 	window->setMinimumSize( 780,600 ) ;
 	window->setMaximumSize( QWIDGETSIZE_MAX,QWIDGETSIZE_MAX ) ;
@@ -373,9 +546,9 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const std::function< void()
 	ui.tabWidget->setMinimumSize( 0,0 ) ;
 	ui.tabWidget->setMaximumSize( QWIDGETSIZE_MAX,QWIDGETSIZE_MAX ) ;
 
-	buildDownloadPage( ui,openFolder ) ;
-	buildBatchPage( ui ) ;
-	buildPlaylistPage( ui ) ;
+	buildDownloadPage( ui,actions.openFolder ) ;
+	buildBatchPage( ui,actions.retryBatchFailed,actions.clearBatchDone ) ;
+	buildPlaylistPage( ui,actions.retryPlaylistFailed,actions.clearPlaylistDone ) ;
 	buildLibraryPage( ui ) ;
 	buildSettingsPage( ui ) ;
 	buildAboutPage( ui ) ;
@@ -390,6 +563,7 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const std::function< void()
 	layout->addWidget( g_sidebar ) ;
 	layout->addWidget( ui.tabWidget,1 ) ;
 
+	g_sidebar->watchBasicDownload( 0,ui.pbCancel ) ;
 	g_sidebar->watchDownloads( 1,ui.tableWidgetBD ) ;
 	g_sidebar->watchDownloads( 2,ui.tableWidgetPl ) ;
 
@@ -397,7 +571,8 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const std::function< void()
 
 	installExtras( window,ui.tabWidget,ui.tableWidgetBD,ui.tableWidgetPl,
 		       { ui.lineEditURL,ui.lineEditBDUrl,ui.lineEditPLUrl },
-		       { nullptr,ui.pbBDAdd,nullptr } ) ;
+		       { nullptr,ui.pbBDAdd,nullptr },
+		       actions.setTrayTooltip ) ;
 
 	revealPages( ui.tabWidget ) ;
 	revealPages( ui.tabWidgetConfigure ) ;

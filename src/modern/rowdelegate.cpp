@@ -55,12 +55,21 @@ namespace
 				continue ;
 			}
 
-			// A percent sign in a title is not a progress report
-			auto m = percent.match( line ) ;
+			// A percent sign in a title or filename is not a progress report
+			auto isFileLine = line.startsWith( "[download] Destination:" ) ||
+					  line.startsWith( "Destination:" ) ||
+					  line.startsWith( "[Merger]" ) ||
+					  line.startsWith( "[ExtractAudio]" ) ||
+					  line.contains( "has already been downloaded" ) ;
 
-			if( m.hasMatch() ){
+			if( !isFileLine ){
 
-				r.percent = qBound( 0.0,m.captured( 1 ).toDouble(),100.0 ) ;
+				auto m = percent.match( line ) ;
+
+				if( m.hasMatch() ){
+
+					r.percent = qBound( 0.0,m.captured( 1 ).toDouble(),100.0 ) ;
+				}
 			}
 
 			r.details.append( line ) ;
@@ -485,7 +494,10 @@ namespace
 		}
 		const QPixmap& cached( const QString& name,const QColor& color ) const
 		{
-			auto& m = m_icons[ name ] ;
+			auto scale = qApp ? qMax( 1.0,qApp->devicePixelRatio() ) : 1.0 ;
+			auto key = name + color.name() + "@" + QString::number( scale ) ;
+
+			auto& m = m_icons[ key ] ;
 
 			if( m.isNull() ){
 

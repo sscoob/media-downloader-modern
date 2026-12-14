@@ -26,15 +26,16 @@ The installer can sit alongside the original app. Installed copies share prefere
 - One click format buttons: Auto, Best, 1080p, 720p and MP3. 1080p and 720p take the closest quality there is instead of failing. Every preset is still under **More**.
 - Download lists are cards with a thumbnail, a progress bar and a clear result. Failed downloads say why.
 - The log is tucked behind **Details**, engine and option fields behind **Advanced**.
-- Light, dark and system themes. Your own theme files still work.
+- Light, dark, pure dark and system themes apply instantly with no restart. Platform Default follows Windows Light/Dark mode live, and your own theme files still work.
 - Smooth, short animations everywhere. One switch in Settings turns them off.
-- Drop a link on the window. Open the folder with one click when a download is done.
+- Drop one link, many links, or a `.txt` file of links anywhere on the window with a live drop hint. Open the folder with one click when a download is done.
 - The new labels are translated to every language of the app.
 - A resizable window that also fits small screens.
-- Keyboard first: press F1 for the list. Ctrl+V pastes a copied link from anywhere, Ctrl+L jumps to the link box, Esc closes dialogs, Alt+Left goes back.
-- The link box offers the link on your clipboard with one click. Failed downloads can be retried or their error copied in one click.
-- Batch and Playlist count what is done, running and failed. Library has a search box.
-- Progress on the Windows taskbar button, which flashes when everything is finished.
+- Keyboard first: press F1 for the list. Ctrl+V pastes a copied link (or multiple links in Batch) from anywhere, Ctrl+L jumps to the link box, Delete removes selected idle items, Esc or clicking outside closes dialogs, Alt+Left/Right (and mouse Back/Forward) moves between pages.
+- The link box offers the link on your clipboard with one click, unwraps copied quotes/brackets automatically, and offers to open playlist or channel links directly in Playlist.
+- Status card shows live speed and ETA, one-click retry, copy error, and copy log.
+- Batch and Playlist show live counts with one-click **Retry failed** and **Clear done** actions. Library auto-refreshes, shows item/match counts, and supports search (`Ctrl+F`), `F2`, `Delete`, `Backspace`, `Enter` and `F5`.
+- Progress on the Windows taskbar button, window title, and tray tooltip, with taskbar flash when everything finishes in the background.
 
 | | |
 | --- | --- |
