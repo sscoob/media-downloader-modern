@@ -1,3 +1,41 @@
+Media Downloader Modern 6.4.0
+ - Core safety & stability fixes:
+   * Fix versionInfo null dereference, infinite auto-update retry loop, and bypassed AutoUpdate
+     setting when an engine is missing.
+   * Fix Logger ProcessData null/empty crashes, unguarded reverse-iterator dereferences, and
+     history teardown use-after-free.
+   * Fix dangling directoryEntries::m_joined pointers and null iter::hasNext() dereference.
+   * Fix svtplay-dl out-of-bounds takeAt crash, empty-log segfault, and division by zero; fix
+     gallery-dl JSON streaming OOB/slicing, QVariantMap URL parsing, and empty directory bug.
+   * Fix you-get negative slice, Windows embedded Python download check, quickjs-ng platform
+     selection (Windows/Linux/macOS), tests.cpp null dereference, and deno_md stdin deadlock /
+     timeout handling.
+   * Fix util::storage UAF/null-deref, util::Json UB, empty util::version crash, Timer
+     re-entrancy, tabManager teardown UAF, reportFinished UB, and CMake Flatpak Qt5 / MSVC builds.
+ - Modern UI bug fixes, refactors & polish:
+   * Fix collapsed Deno auto-download and Cookie source checkboxes in Settings > Engines.
+   * Fix F1 ShortcutSheet + Esc ambiguity breaking open overlays, and move keyboard focus into
+     ShortcutSheet on open (restoring prior focus on close).
+   * Guard Ctrl+1-6 tab switching and Delete key against firing behind active modal overlays.
+   * Fix cancelled Basic downloads showing green success + "Open folder" in non-English locales.
+   * Fix EmptyState reverting to startup language after runtime language switch, and fix stale
+     locale capture on Playlist "Hide Controls".
+   * Cache drag-and-drop links on DragEnter instead of re-reading .txt files on every DragMove
+     pixel, using O(1) deduplication.
+   * Fix Library path header alignment being wiped on folder reload and filter count going stale
+     on in-place renames.
+   * Show live aggregate download percentage in the window title across Basic, Batch, and
+     Playlist, and reset cleanly when idle or percentage is unknown.
+   * Fix QPainter opacity state leak in RevealEffect, dangling raw pointers in Watch/OverlaySync
+     lambdas, chevron-ui.svg ignoring runtime/disabled tinting, RowDelegate pixel-font title
+     sizing, InputMotion hover stuck on disable, Toast resize clamping, and Settings table
+     auto-resizing on edits.
+   * Refactor shared Tokens::disabled color, unified Windows DWM chrome helper, shared debounced
+     onTableChange() helper, lighter Role::Icon pixmap loading, and deduplicated RowDelegate icon
+     caching.
+   * Sync updated Ukrainian and Italian upstream translations.
+
+
 Media Downloader Modern 6.3.0
  - Live theme switching: changing Dark, Light, Pure Dark, Platform Default, or custom themes
    applies immediately without restarting, and Platform Default follows Windows Light/Dark mode.

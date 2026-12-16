@@ -396,7 +396,15 @@ namespace
 		}
 		QFont titleFont( QFont f ) const
 		{
-			f.setPointSizeF( f.pointSizeF() + 0.75 ) ;
+			if( f.pointSizeF() > 0 ){
+
+				f.setPointSizeF( f.pointSizeF() + 0.75 ) ;
+
+			}else if( f.pixelSize() > 0 ){
+
+				f.setPixelSize( f.pixelSize() + 1 ) ;
+			}
+
 			f.setWeight( QFont::DemiBold ) ;
 
 			return f ;
@@ -442,7 +450,7 @@ namespace
 					p->scale( v,v ) ;
 				}
 
-				p->drawPixmap( QPointF( -9,-9 ),this->cached( name,color ) ) ;
+				p->drawPixmap( QPointF( -9,-9 ),pixmap( name,color,18 ) ) ;
 				p->restore() ;
 
 				inner.adjust( ltr ? 0 : 28,0,ltr ? -28 : 0,0 ) ;
@@ -461,14 +469,15 @@ namespace
 				y += m.height() + extra ;
 			} ;
 
-			auto font = this->titleFont( o.font ) ;
+			auto base = this->font( o ) ;
+			auto font = this->titleFont( base ) ;
 
 			p->setFont( font ) ;
 			p->setPen( t.text ) ;
 
 			draw( QFontMetricsF( p->font(),p->device() ),r.title,4 ) ;
 
-			p->setFont( o.font ) ;
+			p->setFont( base ) ;
 			p->setPen( failed ? t.danger : t.muted ) ;
 
 			// Not o.font: the painter fills in what that one leaves open, like its size
@@ -492,21 +501,6 @@ namespace
 				paintProgress( *p,full,percent,m_clock->sweep(),ltr ) ;
 			}
 		}
-		const QPixmap& cached( const QString& name,const QColor& color ) const
-		{
-			auto scale = qApp ? qMax( 1.0,qApp->devicePixelRatio() ) : 1.0 ;
-			auto key = name + color.name() + "@" + QString::number( scale ) ;
-
-			auto& m = m_icons[ key ] ;
-
-			if( m.isNull() ){
-
-				m = pixmap( name,color,18 ) ;
-			}
-
-			return m ;
-		}
-		mutable QHash< QString,QPixmap > m_icons ;
 		RowClock * m_clock ;
 	} ;
 

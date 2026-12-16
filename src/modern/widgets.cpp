@@ -11,17 +11,54 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QPainter>
-#include <QRegularExpression>
-#include <QStyle>
+#include <QPointer>
+#include <QTimer>
 #include <QUrl>
 
 #include <memory>
 
 namespace modern
 {
+std::function< void() > later( QObject * parent,int ms,std::function< void() > f )
+{
+	auto timer = new QTimer( parent ) ;
+
+	timer->setSingleShot( true ) ;
+	timer->setInterval( ms ) ;
+
+	QObject::connect( timer,&QTimer::timeout,parent,std::move( f ) ) ;
+
+	return [ timer ](){
+
+		if( !timer->isActive() ){
+
+			timer->start() ;
+		}
+	} ;
+}
+
+void onTableChange( QTableWidget * t,QObject * owner,const std::function< void() >& f )
+{
+	auto m = t->model() ;
+
+	QObject::connect( m,&QAbstractItemModel::dataChanged,owner,f ) ;
+	QObject::connect( m,&QAbstractItemModel::rowsInserted,owner,f ) ;
+	QObject::connect( m,&QAbstractItemModel::rowsRemoved,owner,f ) ;
+	QObject::connect( m,&QAbstractItemModel::modelReset,owner,f ) ;
+}
+
 void showTogether( QWidget * source,QWidget * target )
 {
-	auto sync = [ source,target ](){ target->setVisible( !source->isHidden() ) ; } ;
+	QPointer< QWidget > src( source ) ;
+	QPointer< QWidget > dst( target ) ;
+
+	auto sync = [ src,dst ](){
+
+		if( src && dst ){
+
+			dst->setVisible( !src->isHidden() ) ;
+		}
+	} ;
 
 	new Watch( source,{ QEvent::ShowToParent,QEvent::HideToParent },sync ) ;
 
@@ -173,48 +210,65 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 	// A link that was in the box once is not offered again
 	auto used = std::make_shared< QString >() ;
 
-	auto syncSuggest = [ suggest,playlistChip,url,field,used ](){
+	QPointer< QPushButton > suggestPtr( suggest ) ;
+	QPointer< QPushButton > playlistChipPtr( playlistChip ) ;
+	QPointer< QLineEdit > urlPtr( url ) ;
+	QPointer< Field > fieldPtr( field ) ;
 
-		auto current = webLink( url->text() ) ;
+	auto syncSuggest = [ suggestPtr,playlistChipPtr,urlPtr,fieldPtr,used ](){
 
-		if( playlistChip ){
+		if( !suggestPtr || !urlPtr || !fieldPtr ){
 
-			auto showPl = !current.isEmpty() && isPlaylistLink( current ) && url->isEnabled() && field->width() > 500 ;
-
-			playlistChip->setVisible( showPl ) ;
+			return ;
 		}
 
-		auto link = url->text().isEmpty() && url->isEnabled() ? webLink( QApplication::clipboard()->text() ) : QString() ;
+		auto current = webLink( urlPtr->text() ) ;
 
-		auto show = !link.isEmpty() && link != *used && field->width() > 460 ;
+		if( playlistChipPtr ){
+
+			auto showPl = !current.isEmpty() && isPlaylistLink( current ) && urlPtr->isEnabled() && fieldPtr->width() > 500 ;
+
+			playlistChipPtr->setVisible( showPl ) ;
+		}
+
+		auto link = urlPtr->text().isEmpty() && urlPtr->isEnabled() ? webLink( QApplication::clipboard()->text() ) : QString() ;
+
+		auto show = !link.isEmpty() && link != *used && fieldPtr->width() > 460 ;
 
 		if( show ){
 
 			QUrl u( link ) ;
 
-			auto shortLink = u.host().remove( QRegularExpression( "^www\\." ) ) + u.path() ;
+			auto host = u.host() ;
+
+			if( host.startsWith( QStringLiteral( "www." ),Qt::CaseInsensitive ) ){
+
+				host.remove( 0,4 ) ;
+			}
+
+			auto shortLink = host + u.path() ;
 
 			if( u.hasQuery() ){
 
 				shortLink += "?" + u.query() ;
 			}
 
-			auto maxW = qBound( 90,field->width() - 420,190 ) ;
-			auto text = QObject::tr( "Paste %1" ).arg( suggest->fontMetrics().elidedText( shortLink,Qt::ElideRight,maxW ) ) ;
+			auto maxW = qBound( 90,fieldPtr->width() - 420,190 ) ;
+			auto text = QObject::tr( "Paste %1" ).arg( suggestPtr->fontMetrics().elidedText( shortLink,Qt::ElideRight,maxW ) ) ;
 
-			suggest->setText( text ) ;
-			suggest->setToolTip( link ) ;
-			suggest->setAccessibleName( text ) ;
-			suggest->setProperty( "link",link ) ;
+			suggestPtr->setText( text ) ;
+			suggestPtr->setToolTip( link ) ;
+			suggestPtr->setAccessibleName( text ) ;
+			suggestPtr->setProperty( "link",link ) ;
 		}
 
-		if( show && suggest->isHidden() ){
+		if( show && suggestPtr->isHidden() ){
 
-			suggest->show() ;
+			suggestPtr->show() ;
 
-			reveal( suggest,4,quick ) ;
+			reveal( suggestPtr,4,quick ) ;
 		}else{
-			suggest->setVisible( show ) ;
+			suggestPtr->setVisible( show ) ;
 		}
 	} ;
 
@@ -372,9 +426,12 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 			if( !*busy ){
 
-				options->setText( it.options ) ;
+				if( options->text() != it.options ){
 
-				sync() ;
+					options->setText( it.options ) ;
+				}else{
+					sync() ;
+				}
 			}
 		} ) ;
 	}
@@ -451,7 +508,7 @@ namespace
 	{
 	public:
 		EmptyState( QTableWidget * t,const QString& iconName,const QString& title,const QString& text ) :
-			QWidget( t->viewport() ),m_table( t ),m_iconName( iconName ),m_emptyTitle( title ),m_emptyText( text )
+			QWidget( t->viewport() ),m_table( t ),m_iconName( iconName )
 		{
 			this->setObjectName( "modernEmptyState" ) ;
 			this->setAttribute( Qt::WA_TransparentForMouseEvents ) ;
@@ -471,24 +528,41 @@ namespace
 			m_text = caption( text,this ) ;
 			m_text->setAlignment( Qt::AlignCenter ) ;
 
+			m_filterTitle = new QLabel( QObject::tr( "No matching files" ),this ) ;
+			m_filterTitle->setProperty( "modern","section" ) ;
+			m_filterTitle->setAlignment( Qt::AlignCenter ) ;
+			m_filterTitle->hide() ;
+
+			m_filterText = caption( QObject::tr( "Press Esc to clear the search." ),this ) ;
+			m_filterText->setAlignment( Qt::AlignCenter ) ;
+			m_filterText->hide() ;
+
 			m->addWidget( m_image ) ;
 			m->addSpacing( 6 ) ;
 			m->addWidget( m_title ) ;
 			m->addWidget( m_text ) ;
+			m->addWidget( m_filterTitle ) ;
+			m->addWidget( m_filterText ) ;
 			m->addStretch() ;
 
 			this->updateIcon() ;
 
 			onThemeChanged( this,[ this ](){ this->updateIcon() ; } ) ;
 
-			auto sync = [ this ](){ this->sync() ; } ;
+			QPointer< EmptyState > self( this ) ;
+			auto sync = [ self ](){
+
+				if( self ){
+
+					self->sync() ;
+				}
+			} ;
 
 			QObject::connect( t->model(),&QAbstractItemModel::rowsInserted,this,sync ) ;
 			QObject::connect( t->model(),&QAbstractItemModel::rowsRemoved,this,sync ) ;
 			QObject::connect( t->model(),&QAbstractItemModel::modelReset,this,sync ) ;
 
 			new Watch( t->viewport(),{ QEvent::Resize },sync ) ;
-			new Watch( this,{ QEvent::LanguageChange },sync ) ;
 
 			this->sync() ;
 		}
@@ -515,14 +589,10 @@ namespace
 				this->updateIcon() ;
 			}
 
-			if( filtered ){
-
-				m_title->setText( QObject::tr( "No matching files" ) ) ;
-				m_text->setText( QObject::tr( "Press Esc to clear the search." ) ) ;
-			}else{
-				m_title->setText( m_emptyTitle ) ;
-				m_text->setText( m_emptyText ) ;
-			}
+			m_title->setVisible( !filtered ) ;
+			m_text->setVisible( !filtered ) ;
+			m_filterTitle->setVisible( filtered ) ;
+			m_filterText->setVisible( filtered ) ;
 
 			this->setGeometry( m_table->viewport()->rect() ) ;
 
@@ -542,11 +612,11 @@ namespace
 		}
 		QTableWidget * m_table ;
 		QString m_iconName ;
-		QString m_emptyTitle ;
-		QString m_emptyText ;
 		QLabel * m_image ;
 		QLabel * m_title ;
 		QLabel * m_text ;
+		QLabel * m_filterTitle ;
+		QLabel * m_filterText ;
 		bool m_filtered = false ;
 	} ;
 }

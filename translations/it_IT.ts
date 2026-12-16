@@ -1145,7 +1145,7 @@ Per aggiungere più playlist, separale con uno spazio o una nuova riga</translat
     </message>
     <message>
         <source>Translators: NAME_AND_DATE_EXAMPLE: John Smith(2021-2026), Tembo(2022,2025)</source>
-        <translation>Traduzione: v. 29.10.2026 a cura di RB</translation>
+        <translation>Traduzione: v. 09.12.2026 a cura di RB</translation>
     </message>
     <message>
         <source>Failed To Parse Data From: %1</source>
@@ -1154,6 +1154,10 @@ Per aggiungere più playlist, separale con uno spazio o una nuova riga</translat
     <message>
         <source>Windows Version: %1&lt;br&gt;&lt;br&gt;</source>
         <translation>Versione Windows: %1&lt;br&gt;&lt;br&gt;</translation>
+    </message>
+    <message>
+        <source>Solving JavaScript challenges And This May Take A While</source>
+        <translation>Risolve le sfide JavaScript e questo potrebbe richiedere del tempo</translation>
     </message>
 </context>
 <context>

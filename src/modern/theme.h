@@ -38,6 +38,7 @@ namespace modern
 		QColor border ;
 		QColor text ;
 		QColor muted ;
+		QColor disabled ;
 		QColor accent ;
 		QColor accentHover ;
 		QColor accentText ; // text drawn on top of accent
@@ -52,6 +53,7 @@ namespace modern
 
 	// Re-tints icons, chrome, and theme listeners after applyTheme() runs at runtime.
 	void refreshTheme( QWidget * window ) ;
+	void applyWindowChrome( QWidget * window ) ;
 	void onThemeChanged( QObject * owner,std::function< void() > callback ) ;
 
 	// True while a modal scrim or full-page overlay is open on the window.

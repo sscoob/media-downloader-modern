@@ -62,7 +62,9 @@ namespace
 					   line.startsWith( QObject::tr( "Download Failed" ) ) ;
 
 				s.cancelled = line.startsWith( "Download Cancelled" ) ||
-					      line.startsWith( "Download cancelled" ) ;
+					      line.startsWith( "Download cancelled" ) ||
+					      line.startsWith( QCoreApplication::translate( "QObject","Download Cancelled" ) ) ||
+					      line.startsWith( QCoreApplication::translate( "QObject","Download cancelled" ) ) ;
 
 				auto isFileLine = line.startsWith( "[download] Destination:" ) ||
 						  line.startsWith( "Destination:" ) ||
@@ -92,7 +94,7 @@ namespace
 
 						auto em = eta.match( line ) ;
 
-						if( em.hasMatch() && em.captured( 1 ) != "Unknown" ){
+						if( em.hasMatch() ){
 
 							parts.append( em.captured( 1 ) ) ;
 						}
@@ -217,16 +219,7 @@ namespace
 
 			QObject::connect( &m_log,&QPlainTextEdit::textChanged,this,sync ) ;
 
-			new Watch( this,{ QEvent::LanguageChange },[ this ](){
-
-				m_copy->setToolTip( QObject::tr( "Copy error" ) ) ;
-				m_copy->setAccessibleName( QObject::tr( "Copy error" ) ) ;
-
-				this->sync() ;
-			} ) ;
-
-			m_copy->setToolTip( QObject::tr( "Copy error" ) ) ;
-			m_copy->setAccessibleName( QObject::tr( "Copy error" ) ) ;
+			new Watch( this,{ QEvent::LanguageChange },sync ) ;
 
 			onThemeChanged( this,[ this ](){
 

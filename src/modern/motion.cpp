@@ -437,7 +437,7 @@ namespace
 		{
 			const auto& t = tokens() ;
 
-			return blend( blend( t.window,t.muted,0.6 ),color,m_enabled->value() ) ;
+			return blend( t.disabled,color,m_enabled->value() ) ;
 		}
 		void paint()
 		{
@@ -561,7 +561,7 @@ namespace
 
 				constexpr int size = 14 ;
 
-				auto arrow = pixmap( "chevron-ui",t.muted,size ) ;
+				auto arrow = pixmap( "chevron-ui",this->enabled( t.muted ),size ) ;
 
 				QPointF c( rtl ? r.left() + 18 : r.right() - 18,r.center().y() ) ;
 
@@ -718,7 +718,7 @@ namespace
 			auto knob = 16 + 4 * m_press->value() ;
 			auto x    = 3 + ( w - 6 - knob ) * ( rtl ? 1 - on : on ) ;
 
-			p.setBrush( QColor( 255,255,255,m_button.isEnabled() ? 255 : 150 ) ) ;
+			p.setBrush( QColor( 255,255,255,qRound( 150 + 105 * m_enabled->value() ) ) ) ;
 			p.drawRoundedRect( QRectF( track.left() + x,track.top() + 3,knob,16 ),8,8 ) ;
 
 			if( m_focus->value() > 0 ){
@@ -782,27 +782,53 @@ namespace
 		}
 		bool eventFilter( QObject *,QEvent * e ) override
 		{
+			auto bare = m_widget.property( "modern" ).toString() == "bare" ;
+
 			switch( e->type() ){
 
 			case QEvent::Enter :
 
-				m_hover->to( m_widget.isEnabled() ) ;
+				if( !bare ){
+
+					m_hover->to( m_widget.isEnabled() ) ;
+				}
 				break ;
 
 			case QEvent::Leave :
+
+				if( !bare ){
+
+					m_hover->to( 0 ) ;
+				}
+				break ;
+
 			case QEvent::Hide :
 
-				m_hover->to( 0 ) ;
+				m_hover->set( 0 ) ;
+				break ;
+
+			case QEvent::EnabledChange :
+
+				if( !m_widget.isEnabled() ){
+
+					m_hover->to( 0 ) ;
+				}
 				break ;
 
 			case QEvent::FocusIn :
 
-				m_focus->to( 1 ) ;
+				if( !bare ){
+
+					m_focus->to( 1 ) ;
+				}
 				break ;
 
 			case QEvent::FocusOut :
 
-				m_focus->to( 0 ) ;
+				if( !bare ){
+
+					m_focus->to( 0 ) ;
+				}
 				break ;
 
 			case QEvent::Paint :
@@ -1132,8 +1158,10 @@ namespace
 
 			auto image = this->sourcePixmap( Qt::LogicalCoordinates,&offset,QGraphicsEffect::NoPad ) ;
 
+			p->save() ;
 			p->setOpacity( v ) ;
 			p->drawPixmap( QPointF( offset ) + QPointF( 0,( 1 - v ) * m_distance ),image ) ;
+			p->restore() ;
 		}
 	private:
 		int m_distance ;
@@ -1330,13 +1358,16 @@ void Progress::setValue( double percent )
 	if( m_busy ){
 
 		m_value->set( 0 ) ;
-
-	}else if( percent < m_value->target() || !this->isVisible() ){
-
-		// Another file started
-		m_value->set( percent ) ;
 	}else{
-		m_value->to( percent ) ;
+		auto clamped = qMin( 100.0,percent ) ;
+
+		if( clamped < m_value->target() || !this->isVisible() ){
+
+			// Another file started
+			m_value->set( clamped ) ;
+		}else{
+			m_value->to( clamped ) ;
+		}
 	}
 
 	this->updateSweep() ;

@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 MODERN = ROOT / "src/modern"
-STRING = r'"(?:\\.|[^"\\])*"'
+STRING = r'R"([^\s()\\]*)\(.*?\)\1"|"(?:\\.|[^"\\])*"'
 TOKEN = re.compile(r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|" + STRING + r"|\w+|::|[^\s]", re.S)
 PLACEHOLDER = re.compile(r"%L?\d+|%n|HH:MM:SS")
 
@@ -25,7 +25,7 @@ def literal(tokens, i):
 
 
 def keys_in(source):
-    tokens = [t for t in TOKEN.findall(source) if not t.startswith(("//", "/*"))]
+    tokens = [m.group(0) for m in TOKEN.finditer(source) if not m.group(0).startswith(("//", "/*"))]
     keys = set()
     for i, t in enumerate(tokens):
         if tokens[i:i + 4] == ["QObject", "::", "tr", "("]:

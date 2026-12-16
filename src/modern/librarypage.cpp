@@ -48,6 +48,7 @@ void modern::buildLibraryPage(Ui::MainWindow &u)
     styleTable(table, 52);
     installPlainRows(table, true);
     table->horizontalHeader()->setTextElideMode(Qt::ElideLeft);
+    table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     if (auto *path = table->horizontalHeaderItem(1))
         path->setTextAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     auto *search = tableFilter(table, 1, u.tabLibrary);
@@ -73,18 +74,9 @@ void modern::buildLibraryPage(Ui::MainWindow &u)
         countLabel->show();
     };
 
-    auto *countTimer = new QTimer(u.tabLibrary);
-    countTimer->setSingleShot(true);
-    countTimer->setInterval(80);
-    QObject::connect(countTimer, &QTimer::timeout, u.tabLibrary, syncCount);
-    auto scheduleCount = [countTimer]() {
-        if (!countTimer->isActive())
-            countTimer->start();
-    };
+    auto scheduleCount = later(u.tabLibrary, 80, syncCount);
     QObject::connect(search, &QLineEdit::textChanged, u.tabLibrary, syncCount);
-    QObject::connect(table->model(), &QAbstractItemModel::rowsInserted, u.tabLibrary, scheduleCount);
-    QObject::connect(table->model(), &QAbstractItemModel::rowsRemoved, u.tabLibrary, scheduleCount);
-    QObject::connect(table->model(), &QAbstractItemModel::modelReset, u.tabLibrary, scheduleCount);
+    onTableChange(table, u.tabLibrary, scheduleCount);
     new Watch(countLabel, {QEvent::LanguageChange}, syncCount);
 
     // Ctrl+F only while the library is on screen

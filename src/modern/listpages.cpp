@@ -71,7 +71,9 @@ namespace
 
 		QObject::connect( del,&QShortcut::activated,table,[ table ](){
 
-			if( auto win = table->window() ){
+			auto win = table->window() ;
+
+			if( win && !hasActiveOverlay( win ) ){
 
 				QKeyEvent ev( QEvent::KeyPress,Qt::Key_D,Qt::ControlModifier ) ;
 				QApplication::sendEvent( win,&ev ) ;
@@ -212,7 +214,7 @@ void buildPlaylistPage( Ui::MainWindow& ui,const std::function< int() >& retryFa
 	setRole( ui.pbPLCancel,Role::Danger,"x" ) ;
 	setRole( ui.pbPLChangeTableSize,Role::Ghost ) ;
 
-	relabel( ui.pbPLChangeTableSize,"Hide",ui.pbPLChangeTableSize->toolTip() ) ;
+	relabel( ui.pbPLChangeTableSize,"Hide",QCoreApplication::translate( "MainWindow","Hide Controls" ) ) ;
 	setRole( ui.pbPLRangeHistory,Role::Icon,"history" ) ;
 	setRole( ui.pbPLOptionsHistory,Role::Icon,"history" ) ;
 	setRole( ui.pbPLDownloadOptions,Role::Icon,"settings" ) ;

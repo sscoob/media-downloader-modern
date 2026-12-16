@@ -16,16 +16,13 @@
 #include <QFileInfo>
 #include <QMimeData>
 #include <QPainter>
+#include <QSet>
+#include <QShortcut>
 #include <QTabBar>
 #include <QTimer>
 #include <QUrl>
 
 #include <memory>
-
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <dwmapi.h>
-#endif
 
 namespace modern
 {
@@ -108,7 +105,16 @@ namespace
 				b->setProperty( "iconName",pages[ i ].icon ) ;
 				b->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Fixed ) ;
 				b->setFocusPolicy( Qt::TabFocus ) ;
-				b->setShortcut( QKeySequence( Qt::CTRL | static_cast< Qt::Key >( Qt::Key_1 + i ) ) ) ;
+
+				auto sc = new QShortcut( QKeySequence( Qt::CTRL | static_cast< Qt::Key >( Qt::Key_1 + i ) ),window ) ;
+				sc->setContext( Qt::WindowShortcut ) ;
+				QObject::connect( sc,&QShortcut::activated,this,[ this,window,i ](){
+
+					if( !hasActiveOverlay( window ) ){
+
+						m_tabs->setCurrentIndex( i ) ;
+					}
+				} ) ;
 
 				m_group->addButton( b,i ) ;
 				m_buttons[ i ] = b ;
@@ -143,32 +149,41 @@ namespace
 				auto b = m_buttons[ i ] ;
 
 				b->setText( this->name( i ) ) ;
-
-				// QAbstractButton::setText drops the shortcut
-				b->setShortcut( QKeySequence( Qt::CTRL | static_cast< Qt::Key >( Qt::Key_1 + i ) ) ) ;
-
 				b->setToolTip( this->name( i ) + "  (Ctrl+" + QString::number( i + 1 ) + ")" ) ;
 				b->setAccessibleName( this->name( i ) ) ;
 			}
 		}
+		QPointer< Ease > makeBadge( QPushButton * b )
+		{
+			auto slot = std::make_shared< QPointer< Ease > >() ;
+
+			*slot = new Ease( b,steady,[ b,slot ](){
+
+				if( *slot ){
+
+					b->setProperty( "badge",( *slot )->value() ) ;
+					b->update() ;
+				}
+			} ) ;
+
+			return *slot ;
+		}
 		// An orange dot on Download page while a single download runs
 		void watchBasicDownload( int page,QPushButton * cancel )
 		{
-			auto b = m_buttons[ page ] ;
-
-			auto dot = std::make_shared< Ease * >() ;
-
-			*dot = new Ease( b,steady,[ b,dot ](){
-
-				b->setProperty( "badge",( *dot )->value() ) ;
-				b->update() ;
-			} ) ;
+			auto b   = m_buttons[ page ] ;
+			auto dot = this->makeBadge( b ) ;
 
 			auto sync = [ cancel,dot ](){
 
+				if( !dot ){
+
+					return ;
+				}
+
 				auto running = cancel->isEnabled() && !cancel->property( "modernListOnly" ).toBool() ;
 
-				( *dot )->to( running ) ;
+				dot->to( running ) ;
 			} ;
 
 			new Watch( cancel,{ QEvent::EnabledChange },sync ) ;
@@ -178,15 +193,14 @@ namespace
 		{
 			auto b = m_buttons[ page ] ;
 
-			auto dot = std::make_shared< Ease * >() ;
-
-			*dot = new Ease( b,steady,[ b,dot ](){
-
-				b->setProperty( "badge",( *dot )->value() ) ;
-				b->update() ;
-			} ) ;
+			auto dot = this->makeBadge( b ) ;
 
 			auto sync = [ table,dot ](){
+
+				if( !dot ){
+
+					return ;
+				}
 
 				auto running = false ;
 
@@ -197,22 +211,10 @@ namespace
 					running = item && item->data( StateRole ).toString() == "Running" ;
 				}
 
-				( *dot )->to( running ) ;
+				dot->to( running ) ;
 			} ;
 
-			// Progress reports change the same cells many times a second
-			auto timer = new QTimer( b ) ;
-
-			timer->setSingleShot( true ) ;
-			timer->setInterval( 150 ) ;
-
-			QObject::connect( timer,&QTimer::timeout,b,sync ) ;
-
-			auto later = [ timer ](){ if( !timer->isActive() ){ timer->start() ; } } ;
-
-			QObject::connect( table->model(),&QAbstractItemModel::dataChanged,b,later ) ;
-			QObject::connect( table->model(),&QAbstractItemModel::rowsRemoved,b,later ) ;
-			QObject::connect( table->model(),&QAbstractItemModel::modelReset,b,later ) ;
+			onTableChange( table,b,later( b,150,sync ) ) ;
 		}
 	protected:
 		void paintEvent( QPaintEvent * e ) override
@@ -361,6 +363,8 @@ namespace
 		{
 			if( e->type() == QEvent::DragLeave ){
 
+				m_cachedLinks.clear() ;
+				m_hasCache = false ;
 				m_banner->hide() ;
 				return false ;
 			}
@@ -370,14 +374,29 @@ namespace
 
 				if( hasActiveOverlay( m_window ) ){
 
+					m_cachedLinks.clear() ;
+					m_hasCache = false ;
 					m_banner->hide() ;
 					return false ;
 				}
 
-				auto d     = static_cast< QDropEvent * >( e ) ;
-				auto links = this->extractLinks( *d->mimeData() ) ;
+				auto d = static_cast< QDropEvent * >( e ) ;
+
+				if( e->type() == QEvent::DragEnter || !m_hasCache ){
+
+					m_cachedLinks = this->extractLinks( *d->mimeData() ) ;
+					m_hasCache    = true ;
+				}
+
+				const auto& links = m_cachedLinks ;
 
 				if( links.isEmpty() ){
+
+					if( e->type() == QEvent::Drop ){
+
+						m_cachedLinks.clear() ;
+						m_hasCache = false ;
+					}
 
 					m_banner->hide() ;
 					return false ;
@@ -388,6 +407,12 @@ namespace
 
 				if( !target->isEnabled() || target->isHidden() ){
 
+					if( e->type() == QEvent::Drop ){
+
+						m_cachedLinks.clear() ;
+						m_hasCache = false ;
+					}
+
 					m_banner->hide() ;
 					return false ;
 				}
@@ -397,8 +422,11 @@ namespace
 
 				if( e->type() == QEvent::Drop ){
 
+					auto droppedLinks = m_cachedLinks ;
+					m_cachedLinks.clear() ;
+					m_hasCache = false ;
 					m_banner->hide() ;
-					this->dropped( links,toBatch ) ;
+					this->dropped( droppedLinks,toBatch ) ;
 				}else{
 					auto hint = links.size() > 1
 						? QObject::tr( "Drop %1 links to add to Batch" ).arg( links.size() )
@@ -416,6 +444,7 @@ namespace
 		QStringList extractLinks( const QMimeData& m ) const
 		{
 			QStringList out ;
+			QSet< QString > seen ;
 
 			if( m.hasUrls() ){
 
@@ -434,8 +463,9 @@ namespace
 
 								for( const auto& l : webLinks( QString::fromUtf8( f.readAll() ) ) ){
 
-									if( !out.contains( l ) ){
+									if( !seen.contains( l ) ){
 
+										seen.insert( l ) ;
 										out.append( l ) ;
 									}
 								}
@@ -444,8 +474,9 @@ namespace
 					}else{
 						auto l = webLink( u.toString() ) ;
 
-						if( !l.isEmpty() && !out.contains( l ) ){
+						if( !l.isEmpty() && !seen.contains( l ) ){
 
+							seen.insert( l ) ;
 							out.append( l ) ;
 						}
 					}
@@ -506,33 +537,9 @@ namespace
 		QWidget * m_window ;
 		Ui::MainWindow& m_ui ;
 		DropBanner * m_banner ;
+		QStringList m_cachedLinks ;
+		bool m_hasCache = false ;
 	} ;
-
-#ifdef Q_OS_WIN
-	void paintTitleBar( QWidget * window )
-	{
-		auto hwnd = reinterpret_cast< HWND >( window->winId() ) ;
-
-		auto color = []( const QColor& c ){
-
-			return static_cast< COLORREF >( RGB( c.red(),c.green(),c.blue() ) ) ;
-		} ;
-
-		const BOOL dark         = tokens().dark ;
-		const COLORREF caption  = color( tokens().sidebar ) ;
-		const COLORREF text     = color( tokens().text ) ;
-
-		// 20: DWMWA_USE_IMMERSIVE_DARK_MODE, 35: DWMWA_CAPTION_COLOR, 36: DWMWA_TEXT_COLOR
-		// Older Windows versions just return an error for these
-		DwmSetWindowAttribute( hwnd,20,&dark,sizeof( dark ) ) ;
-		DwmSetWindowAttribute( hwnd,35,&caption,sizeof( caption ) ) ;
-		DwmSetWindowAttribute( hwnd,36,&text,sizeof( text ) ) ;
-	}
-#else
-	void paintTitleBar( QWidget * )
-	{
-	}
-#endif
 }
 
 void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions )
@@ -604,7 +611,7 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 		reveal( ui.tabWidget->currentWidget(),14,steady + 80 ) ;
 	} ) ;
 
-	paintTitleBar( window ) ;
+	applyWindowChrome( window ) ;
 
 #ifdef MODERN_SNAPSHOTS
 	void startSnapshots( QWidget * ) ;

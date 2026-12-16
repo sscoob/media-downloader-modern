@@ -103,6 +103,9 @@ QTranslator *modern::translatorFor(const QString &language)
 
 void modern::retranslateTexts(QWidget *window)
 {
+    if (!window)
+        return;
+
     for (auto *widget : window->findChildren<QWidget *>()) {
         if (widget->property("modern") == QStringLiteral("nav"))
             continue;

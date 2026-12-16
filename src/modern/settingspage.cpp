@@ -148,6 +148,8 @@ void setting(QVBoxLayout *box, QLabel *label, const QString &help, QList<QWidget
     for (int i = 0; i < controls.size(); ++i) {
         if (i == 0)
             controls[i]->setMinimumWidth(0);
+        else
+            controls[i]->setProperty("modernInline", true);
         right->addWidget(controls[i], i == 0 ? 1 : 0);
     }
     line->addLayout(right, 3);
@@ -169,10 +171,9 @@ void table(QVBoxLayout *box, QTableWidget *widget)
     modern::styleTable(widget, 40);
     modern::installPlainRows(widget);
     // Rows measured before the columns had their width cut their text
-    auto *later = new QTimer(widget);
-    later->setSingleShot(true);
-    QObject::connect(later, &QTimer::timeout, widget, &QTableView::resizeRowsToContents);
-    new modern::Watch(widget, {QEvent::Show, QEvent::Resize}, [later]() { later->start(0); });
+    auto scheduleResize = modern::later(widget, 60, [widget]() { widget->resizeRowsToContents(); });
+    new modern::Watch(widget, {QEvent::Show, QEvent::Resize}, scheduleResize);
+    modern::onTableChange(widget, widget, scheduleResize);
     widget->setMinimumHeight(220);
     box->addWidget(widget, 1);
 }
@@ -397,6 +398,8 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
 
     // Prevent long switch/radio labels and wide combo boxes from forcing Settings cards wider than the scroll viewport at 780px
     for (auto *b : u.tabWidgetConfigure->findChildren<QAbstractButton *>()) {
+        if (b->property("modernInline").toBool())
+            continue;
         if (qobject_cast<QCheckBox *>(b) || qobject_cast<QRadioButton *>(b))
             b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     }

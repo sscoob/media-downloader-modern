@@ -205,9 +205,8 @@ namespace
 
 			this->setFont( f ) ;
 
-			auto width = QFontMetrics( f ).horizontalAdvance( text ) + 40 ;
+			m_preferredWidth = QFontMetrics( f ).horizontalAdvance( text ) + 40 ;
 
-			this->resize( qMin( width,qMax( 120,m_host->width() - 48 ) ),38 ) ;
 			this->place() ;
 			this->show() ;
 			this->raise() ;
@@ -240,12 +239,18 @@ namespace
 	private:
 		void place()
 		{
+			if( m_preferredWidth > 0 ){
+
+				this->resize( qMin( m_preferredWidth,qMax( 120,m_host->width() - 48 ) ),38 ) ;
+			}
+
 			this->move( ( m_host->width() - this->width() ) / 2,m_host->height() - this->height() - 28 ) ;
 		}
 		QWidget * m_host ;
 		Ease * m_fade ;
 		QTimer m_timer ;
 		QString m_text ;
+		int m_preferredWidth = 0 ;
 	} ;
 
 	QPointer< Toast > g_toast ;
@@ -275,38 +280,6 @@ void closeOnEscape( QWidget * container,QAbstractButton * button )
 			button->click() ;
 		}
 	} ) ;
-}
-
-namespace
-{
-	// Runs "f" once after a burst of changes: progress reports change cells many times a second
-	std::function< void() > later( QObject * parent,int ms,std::function< void() > f )
-	{
-		auto timer = new QTimer( parent ) ;
-
-		timer->setSingleShot( true ) ;
-		timer->setInterval( ms ) ;
-
-		QObject::connect( timer,&QTimer::timeout,parent,std::move( f ) ) ;
-
-		return [ timer ](){
-
-			if( !timer->isActive() ){
-
-				timer->start() ;
-			}
-		} ;
-	}
-
-	void onTableChange( QTableWidget * t,QObject * owner,const std::function< void() >& f )
-	{
-		auto m = t->model() ;
-
-		QObject::connect( m,&QAbstractItemModel::dataChanged,owner,f ) ;
-		QObject::connect( m,&QAbstractItemModel::rowsInserted,owner,f ) ;
-		QObject::connect( m,&QAbstractItemModel::rowsRemoved,owner,f ) ;
-		QObject::connect( m,&QAbstractItemModel::modelReset,owner,f ) ;
-	}
 }
 
 QWidget * listSummaryBar( QTableWidget * t,QWidget * parent,
@@ -677,6 +650,12 @@ namespace
 
 					m_setTrayTooltip( QObject::tr( "Media Downloader - Downloading" ) ) ;
 				}
+
+				if( m_ownedTitle ){
+
+					m_ownedTitle = false ;
+					m_window->setWindowTitle( QStringLiteral( "Media Downloader" ) ) ;
+				}
 			}else{
 				// Items without numbers yet count as not started
 				auto pct = qBound( 0.0,sum / count,100.0 ) ;
@@ -688,11 +667,8 @@ namespace
 					m_setTrayTooltip( QObject::tr( "Media Downloader - %1%" ).arg( qRound( pct ) ) ) ;
 				}
 
-				if( g_basic.busy && count == 1 ){
-
-					m_ownedTitle = true ;
-					m_window->setWindowTitle( QString::number( qRound( pct ) ) + QString::fromUtf8( "% \xe2\x80\x94 Media Downloader" ) ) ;
-				}
+				m_ownedTitle = true ;
+				m_window->setWindowTitle( QString::number( qRound( pct ) ) + QString::fromUtf8( "% \xe2\x80\x94 Media Downloader" ) ) ;
 			}
 		}
 		QWidget * m_window ;
@@ -767,9 +743,26 @@ namespace
 
 			setRole( close,Role::Secondary ) ;
 
+			close->setObjectName( QStringLiteral( "modernShortcutSheetClose" ) ) ;
+
 			QObject::connect( close,&QPushButton::clicked,trigger,&QWidget::hide ) ;
 
 			closeOnEscape( dialog,close ) ;
+
+			auto prevFocus = std::make_shared< QPointer< QWidget > >() ;
+
+			new Watch( trigger,{ QEvent::ShowToParent,QEvent::HideToParent },[ trigger,close,prevFocus ](){
+
+				if( !trigger->isHidden() ){
+
+					*prevFocus = QApplication::focusWidget() ;
+					close->setFocus( Qt::ShortcutFocusReason ) ;
+				}else if( *prevFocus && ( *prevFocus )->isVisible() ){
+
+					( *prevFocus )->setFocus() ;
+					prevFocus->clear() ;
+				}
+			} ) ;
 
 			auto row = new QHBoxLayout() ;
 
@@ -925,7 +918,18 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 		return i ;
 	} ;
 
-	shortcut( QKeySequence( Qt::Key_F1 ),[ sheet ](){ sheet->setVisible( sheet->isHidden() ) ; } ) ;
+	shortcut( QKeySequence( Qt::Key_F1 ),[ window,sheet ](){
+
+		if( sheet->isHidden() ){
+
+			if( !hasActiveOverlay( window ) ){
+
+				sheet->show() ;
+			}
+		}else{
+			sheet->hide() ;
+		}
+	} ) ;
 
 	shortcut( QKeySequence( "Ctrl+," ),[ window,pages ](){
 
@@ -1014,13 +1018,6 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 
 		e->setText( link ) ;
 		e->setFocus( Qt::ShortcutFocusReason ) ;
-
-		if( add && add->isVisible() && add->isEnabled() ){
-
-			add->click() ;
-
-			toast( QObject::tr( "Added to the list" ) ) ;
-		}
 	} ) ;
 }
 }

@@ -45,6 +45,12 @@ namespace modern
 		Function m_function ;
 	} ;
 
+	// Runs a function once after a burst of changes
+	std::function< void() > later( QObject * parent,int ms,std::function< void() > f ) ;
+
+	// Connects dataChanged, rowsInserted, rowsRemoved, and modelReset on a table
+	void onTableChange( QTableWidget * t,QObject * owner,const std::function< void() >& f ) ;
+
 	// "target" is visible only while the download code keeps "source" visible.
 	void showTogether( QWidget * source,QWidget * target ) ;
 

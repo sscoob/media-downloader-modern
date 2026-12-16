@@ -10,7 +10,6 @@
 #include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
-#include <QGraphicsDropShadowEffect>
 #include <QHash>
 #include <QHeaderView>
 #include <QImageReader>
@@ -52,6 +51,11 @@ namespace
 	QVector< ThemeListener > g_themeListeners ;
 	QVector< QPointer< QWidget > > g_overlays ;
 
+	QColor mix( const QColor& a,const QColor& b,qreal t )
+	{
+		return blend( a,b,t ) ;
+	}
+
 	Tokens darkTokens()
 	{
 		Tokens t ;
@@ -64,6 +68,7 @@ namespace
 		t.border      = QColor( 0x2C,0x2C,0x30 ) ;
 		t.text        = QColor( 0xF5,0xF5,0xF6 ) ;
 		t.muted       = QColor( 0x9D,0x9D,0xA4 ) ;
+		t.disabled    = mix( t.window,t.muted,0.6 ) ;
 		t.accent      = QColor( 0xFF,0x5C,0x28 ) ;
 		t.accentHover = QColor( 0xFF,0x75,0x47 ) ;
 		t.accentText  = QColor( 0x12,0x0A,0x06 ) ;
@@ -84,17 +89,13 @@ namespace
 		t.border      = QColor( 0xE1,0xE1,0xE5 ) ;
 		t.text        = QColor( 0x0E,0x0E,0x10 ) ;
 		t.muted       = QColor( 0x63,0x63,0x6B ) ;
+		t.disabled    = mix( t.window,t.muted,0.6 ) ;
 		t.accent      = QColor( 0xFF,0x5C,0x28 ) ;
 		t.accentHover = QColor( 0xF0,0x4C,0x17 ) ;
 		t.accentText  = QColor( 0x12,0x0A,0x06 ) ;
 		t.success     = QColor( 0x17,0x7F,0x4B ) ;
 		t.danger      = QColor( 0xC9,0x2A,0x2A ) ;
 		return t ;
-	}
-
-	QColor mix( const QColor& a,const QColor& b,qreal t )
-	{
-		return blend( a,b,t ) ;
 	}
 
 	// User made theme files only know about a QPalette, everything else is mixed from it.
@@ -105,17 +106,18 @@ namespace
 
 		auto t = window.lightness() < text.lightness() ? darkTokens() : lightTokens() ;
 
-		t.window  = window ;
-		t.text    = text ;
-		t.sidebar = mix( window,text,0.03 ) ;
-		t.surface = mix( window,text,0.05 ) ;
-		t.field   = p.color( QPalette::Base ) == window ? mix( window,text,0.08 ) : p.color( QPalette::Base ) ;
-		t.hover   = mix( window,text,0.13 ) ;
-		t.border  = mix( window,text,0.17 ) ;
-		t.muted   = mix( window,text,0.65 ) ;
-		t.accent  = p.color( QPalette::Highlight ) ;
+		t.window   = window ;
+		t.text     = text ;
+		t.sidebar  = mix( window,text,0.03 ) ;
+		t.surface  = mix( window,text,0.05 ) ;
+		t.field    = p.color( QPalette::Base ) == window ? mix( window,text,0.08 ) : p.color( QPalette::Base ) ;
+		t.hover    = mix( window,text,0.13 ) ;
+		t.border   = mix( window,text,0.17 ) ;
+		t.muted    = mix( window,text,0.65 ) ;
+		t.disabled = mix( t.window,t.muted,0.6 ) ;
+		t.accent   = p.color( QPalette::Highlight ) ;
 
-		t.accentHover = t.accent.lighter( 115 ) ;
+		t.accentHover = t.dark ? t.accent.lighter( 115 ) : t.accent.darker( 110 ) ;
 		t.accentText  = p.color( QPalette::HighlightedText ) ;
 
 		return t ;
@@ -135,8 +137,6 @@ namespace
 	{
 		QPalette p ;
 
-		auto disabled = mix( t.window,t.muted,0.6 ) ;
-
 		p.setColor( QPalette::Window,t.window ) ;
 		p.setColor( QPalette::WindowText,t.text ) ;
 		p.setColor( QPalette::Base,t.field ) ;
@@ -151,10 +151,10 @@ namespace
 		p.setColor( QPalette::Highlight,t.accent ) ;
 		p.setColor( QPalette::HighlightedText,t.accentText ) ;
 		p.setColor( QPalette::PlaceholderText,t.muted ) ;
-		p.setColor( QPalette::Disabled,QPalette::Text,disabled ) ;
-		p.setColor( QPalette::Disabled,QPalette::WindowText,disabled ) ;
-		p.setColor( QPalette::Disabled,QPalette::ButtonText,disabled ) ;
-		p.setColor( QPalette::Disabled,QPalette::HighlightedText,disabled ) ;
+		p.setColor( QPalette::Disabled,QPalette::Text,t.disabled ) ;
+		p.setColor( QPalette::Disabled,QPalette::WindowText,t.disabled ) ;
+		p.setColor( QPalette::Disabled,QPalette::ButtonText,t.disabled ) ;
+		p.setColor( QPalette::Disabled,QPalette::HighlightedText,t.disabled ) ;
 
 		app.setPalette( p ) ;
 	}
@@ -261,7 +261,7 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 			{ "@muted",t.muted },
 			{ "@success",t.success },
 			{ "@danger",t.danger },
-			{ "@disabled",mix( t.window,t.muted,0.6 ) } } ;
+			{ "@disabled",t.disabled } } ;
 
 		for( const auto& it : all ){
 
@@ -316,11 +316,11 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 		}
 		bool eventFilter( QObject * o,QEvent * e ) override
 		{
-			if( o == m_page && e->type() == QEvent::Resize ){
+			if( m_page && o == m_page.data() && e->type() == QEvent::Resize ){
 
 				m_sheet->setGeometry( m_page->rect() ) ;
 
-			}else if( o == m_trigger ){
+			}else if( m_trigger && o == m_trigger.data() ){
 
 				// ShowToParent and HideToParent fire even while the page itself is hidden
 				if( e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent ){
@@ -334,6 +334,11 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 	protected:
 		virtual void sync()
 		{
+			if( !m_page || !m_trigger ){
+
+				return ;
+			}
+
 			auto visible = !m_trigger->isHidden() ;
 
 			auto appears = visible && m_sheet->isHidden() ;
@@ -352,8 +357,8 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 			}
 		}
 		QFrame * m_sheet ;
-		QWidget * m_page ;
-		QWidget * m_trigger ;
+		QPointer< QWidget > m_page ;
+		QPointer< QWidget > m_trigger ;
 	} ;
 
 	// Darkens the page behind a dialog
@@ -599,6 +604,23 @@ void refreshTheme( QWidget * window )
 		g_themeListeners[ i ].callback() ;
 	}
 
+	applyWindowChrome( window ) ;
+
+	window->update() ;
+
+	for( auto w : window->findChildren< QWidget * >() ){
+
+		w->update() ;
+	}
+}
+
+void applyWindowChrome( QWidget * window )
+{
+	if( !window ){
+
+		return ;
+	}
+
 #ifdef Q_OS_WIN
 	auto hwnd = reinterpret_cast< HWND >( window->winId() ) ;
 
@@ -615,13 +637,6 @@ void refreshTheme( QWidget * window )
 	DwmSetWindowAttribute( hwnd,35,&caption,sizeof( caption ) ) ;
 	DwmSetWindowAttribute( hwnd,36,&text,sizeof( text ) ) ;
 #endif
-
-	window->update() ;
-
-	for( auto w : window->findChildren< QWidget * >() ){
-
-		w->update() ;
-	}
 }
 
 QPixmap pixmap( const QString& name,const QColor& color,int size )
@@ -676,7 +691,7 @@ QIcon icon( const QString& name,const QColor& color )
 	for( int size : { 16,18,20,24,32,48 } ){
 
 		m.addPixmap( pixmap( name,normal,size ),QIcon::Normal ) ;
-		m.addPixmap( pixmap( name,mix( g_tokens.window,g_tokens.muted,0.6 ),size ),QIcon::Disabled ) ;
+		m.addPixmap( pixmap( name,g_tokens.disabled,size ),QIcon::Disabled ) ;
 	}
 
 	return m ;
@@ -702,7 +717,17 @@ static QIcon spacedIcon( const QString& name,const QColor& color )
 	QIcon m ;
 
 	m.addPixmap( add( pixmap( name,color,18 ) ),QIcon::Normal ) ;
-	m.addPixmap( add( pixmap( name,mix( g_tokens.window,g_tokens.muted,0.6 ),18 ) ),QIcon::Disabled ) ;
+	m.addPixmap( add( pixmap( name,g_tokens.disabled,18 ) ),QIcon::Disabled ) ;
+
+	return m ;
+}
+
+static QIcon singleIcon( const QString& name,const QColor& color,int size )
+{
+	QIcon m ;
+
+	m.addPixmap( pixmap( name,color,size ),QIcon::Normal ) ;
+	m.addPixmap( pixmap( name,g_tokens.disabled,size ),QIcon::Disabled ) ;
 
 	return m ;
 }
@@ -741,7 +766,7 @@ void setRole( QAbstractButton * w,Role role,const QString& iconName )
 			c = g_tokens.muted ;
 		}
 
-		w->setIcon( onlyIcon ? icon( iconName,c ) : spacedIcon( iconName,c ) ) ;
+		w->setIcon( onlyIcon ? singleIcon( iconName,c,18 ) : spacedIcon( iconName,c ) ) ;
 	}
 
 	w->setIconSize( { onlyIcon ? 18 : 24,18 } ) ;
@@ -825,9 +850,15 @@ void relabel( QWidget * w,const char * english,const QString& better )
 
 void retranslate()
 {
-	for( const auto& it : g_relabels ){
+	for( int i = g_relabels.size() - 1 ; i >= 0 ; i-- ){
 
-		apply( it ) ;
+		if( !g_relabels[ i ].widget ){
+
+			g_relabels.removeAt( i ) ;
+			continue ;
+		}
+
+		apply( g_relabels[ i ] ) ;
 	}
 }
 
