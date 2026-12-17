@@ -71,17 +71,29 @@ public:
 	{
 		auto m = this->requiredSize() ;
 
-		if( m ){
+		for( int i = 0 ; i < 2 && m > 0 ; i++ ){
 
 			auto e = HeapAlloc( GetProcessHeap(),0,m ) ;
 
-			auto s = static_cast< PIP_ADAPTER_INFO >( e ) ;
+			if( !e ){
 
-			if( GetAdaptersInfo( s,&m ) == NO_ERROR ){
+				break ;
+			}
+
+			auto s = static_cast< PIP_ADAPTER_INFO >( e ) ;
+			auto r = GetAdaptersInfo( s,&m ) ;
+
+			if( r == NO_ERROR ){
 
 				m_handle = s ;
-			}else{
-				this->free( s ) ;
+				break ;
+			}
+
+			this->free( s ) ;
+
+			if( r != ERROR_BUFFER_OVERFLOW ){
+
+				break ;
 			}
 		}
 	}
@@ -94,9 +106,9 @@ public:
 				auto gateway = it->GatewayList.IpAddress.String ;
 				auto address = it->IpAddressList.IpAddress.String ;
 
-				if( std::strcmp( address,"0.0.0.0" ) ){
+				if( address[ 0 ] != '\0' && gateway[ 0 ] != '\0' ){
 
-					if( std::strcmp( gateway,"0.0.0.0" ) ){
+					if( std::strcmp( address,"0.0.0.0" ) && std::strcmp( gateway,"0.0.0.0" ) ){
 
 						return gateway ;
 					}
@@ -113,7 +125,10 @@ public:
 private:
 	void free( PIP_ADAPTER_INFO s )
 	{
-		HeapFree( GetProcessHeap(),0,s ) ;
+		if( s ){
+
+			HeapFree( GetProcessHeap(),0,s ) ;
+		}
 	}
 	ULONG requiredSize()
 	{
@@ -193,6 +208,19 @@ namespace windows
 {
 namespace local
 {
+static void add_entry( std::vector< utility::PlayerOpts >& a,utility::PlayerOpts& b )
+{
+	for( const auto& it : a ){
+
+		if( it.name == b.name ){
+
+			return ;
+		}
+	}
+
+	a.emplace_back( std::move( b ) ) ;
+}
+
 std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 {
 	class buffer
@@ -216,11 +244,11 @@ std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 
 				return true ;
 
-			}if( this->equal( ".mp4" ) || this->equal( ".MP4" ) ){
+			}else if( this->equal( ".mp4" ) ){
 
 				return false ;
 			}else{
-				return this->endsWith( ".mp4" ) || this->endsWith( ".MP4" ) ;
+				return this->endsWith( ".mp4" ) ;
 			}
 		}
 		wchar_t * data()
@@ -238,11 +266,11 @@ std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 	private:
 		bool equal( const QString& e ) const
 		{
-			return this->string() == e ;
+			return this->string().compare( e,Qt::CaseInsensitive ) == 0 ;
 		}
 		bool endsWith( const QString& e ) const
 		{
-			return this->string().endsWith( e ) ;
+			return this->string().endsWith( e,Qt::CaseInsensitive ) ;
 		}
 		QString string() const
 		{
@@ -304,9 +332,21 @@ std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 
 			DWORD bytes = 4096 * sizeof( wchar_t ) ;
 
-			auto st = RegGetValueW( m_key,path,N,RRF_RT_REG_SZ,N,subKey.data(),&bytes ) ;
+			auto flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND ;
+
+			auto st = RegGetValueW( m_key,path,N,flags,N,subKey.data(),&bytes ) ;
 
 			if( st == ERROR_SUCCESS && bytes >= sizeof( wchar_t ) ){
+
+				std::array< wchar_t,4096 > expanded ;
+
+				auto cap = static_cast< DWORD >( expanded.size() ) ;
+				auto len = ExpandEnvironmentStringsW( subKey.data(),expanded.data(),cap ) ;
+
+				if( len > 0 && len <= cap ){
+
+					return QString::fromWCharArray( expanded.data() ) ;
+				}
 
 				return QString::fromWCharArray( subKey.data() ) ;
 			}else{
@@ -386,32 +426,31 @@ std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 			continue ;
 		}
 
-		QStringList p ;
+		QString m ;
 
 		if( ss.startsWith( "\"" ) ){
 
-			p = util::splitPreserveQuotes( ss ) ;
+			auto p = util::splitPreserveQuotes( ss ) ;
+
+			if( p.size() ){
+
+				m = p.first() ;
+			}
 		}else{
-			auto e = ss.indexOf( ".exe" ) ;
+			auto e = ss.indexOf( ".exe",0,Qt::CaseInsensitive ) ;
 
 			if( e != -1 ){
 
-				auto m = ss.mid( 0,e + 4 ) ;
-
-				if( QFile::exists( m ) ){
-
-					p.append( m ) ;
-				}
+				m = ss.mid( 0,e + 4 ) ;
 			}
 		}
 
-		if( p.size() ){
+		if( !m.isEmpty() && QFile::exists( m ) ){
 
-			auto m = p.first() ;
+			if( m.endsWith( "wmplayer.exe",Qt::CaseInsensitive ) ){
 
-			if( m.endsWith( "wmplayer.exe" ) ){
-
-				s.emplace_back( m,"Windows Media Player" ) ;
+				utility::PlayerOpts opt( m,"Windows Media Player" ) ;
+				add_entry( s,opt ) ;
 			}else{
 				auto na = util::split( subKey.qdata(),"." ) ;
 
@@ -425,25 +464,13 @@ std::vector< utility::PlayerOpts > getMediaPlayers( REGSAM wow )
 					}
 				}
 
-				s.emplace_back( m,e ) ;
+				utility::PlayerOpts opt( m,e ) ;
+				add_entry( s,opt ) ;
 			}
 		}
 	}
 
 	return s ;
-}
-
-static void add_entry( std::vector< utility::PlayerOpts >& a,utility::PlayerOpts& b )
-{
-	for( const auto& it : a ){
-
-		if( it.name == b.name ){
-
-			return ;
-		}
-	}
-
-	a.emplace_back( std::move( b ) ) ;
 }
 
 }
@@ -492,10 +519,13 @@ QString windows::errorMessage()
 {
 	struct meaw
 	{
-		char * s = nullptr ;
+		wchar_t * s = nullptr ;
 		~meaw()
 		{
-			LocalFree( s ) ;
+			if( s ){
+
+				LocalFree( s ) ;
+			}
 		}
 	} m ;
 
@@ -508,9 +538,14 @@ QString windows::errorMessage()
 	auto le = GetLastError() ;
 	auto lg = MAKELANGID( LANG_NEUTRAL,SUBLANG_DEFAULT ) ;
 
-	FormatMessageA( flags,nullptr,le,lg,reinterpret_cast< char * >( &m.s ),0,nullptr ) ;
+	auto len = FormatMessageW( flags,nullptr,le,lg,reinterpret_cast< wchar_t * >( &m.s ),0,nullptr ) ;
 
-	return m.s ;
+	if( len > 0 && m.s ){
+
+		return QString::fromWCharArray( m.s,static_cast< int >( len ) ) ;
+	}
+
+	return {} ;
 }
 
 #else

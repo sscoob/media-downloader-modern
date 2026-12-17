@@ -10,6 +10,7 @@ if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
 if ($sums -notmatch '(?m)^([0-9a-fA-F]{64})[ *]+(MediaDownloaderModern-[0-9.]+\.setup\.exe)\s*$') { throw 'The newest release lists no installer.' }
 $expected, $name = $Matches[1], $Matches[2]
 $file = Join-Path $Folder $name
+New-Item -ItemType Directory -Force -Path $Folder | Out-Null
 Write-Host "Downloading $name ..."
 Invoke-WebRequest "$base/$name" -OutFile $file -UseBasicParsing
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {

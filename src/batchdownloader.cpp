@@ -19,13 +19,16 @@
 
 #include "batchdownloader.h"
 #include "modern/theme.h"
+#include "modern/extras.h"
 #include "tabmanager.h"
 #include "mainwindow.h"
 #include "utils/miscellaneous.hpp"
 
 #include <QMetaObject>
 #include <QClipboard>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QFile>
@@ -211,7 +214,12 @@ batchdownloader::batchdownloader( const Context& ctx ) :
 
 		for( int s = m_table.rowCount() - 1 ; s >= 0 ; s-- ){
 
-			if( m_table.isRowHidden( s ) ){
+			auto * item0 = m_table.get().item( s,0 ) ;
+			auto * item1 = m_table.get().item( s,1 ) ;
+			bool filterHidden = ( item1 && item1->data( modern::FilterHiddenRole ).toBool() ) ||
+					    ( item0 && item0->data( modern::FilterHiddenRole ).toBool() ) ;
+
+			if( m_table.isRowHidden( s ) && !filterHidden ){
 
 				m_table.removeRow( s ) ;
 			}
@@ -388,6 +396,7 @@ void batchdownloader::showCustomContext()
 			m_parent.m_ctx.mainWindow().resetTitle() ;
 
 			m_parent.m_table.clear() ;
+			m_parent.m_ui.pbBDDownload->setEnabled( false ) ;
 		}
 		void showHide()
 		{
@@ -446,6 +455,18 @@ void batchdownloader::showCustomContext()
 
 		m_ctx.Engines().openUrls( m_table,row,ee ) ;
 	} ) ;
+
+	auto folderPath = this->rowFilePath( row ) ;
+
+	if( !folderPath.isEmpty() ){
+
+		auto * revealAc = m.addAction( this->tr( "Show in Folder" ) ) ;
+
+		connect( revealAc,&QAction::triggered,[ folderPath ](){
+
+			modern::revealInExplorer( folderPath ) ;
+		} ) ;
+	}
 
 	ac = m.addAction( tr( "Cancel" ) ) ;
 
@@ -717,7 +738,6 @@ int batchdownloader::retryFailed()
 {
 	const auto& eng = this->defaultEngine() ;
 	std::vector< int > failed ;
-	bool hasNotStarted = false ;
 
 	for( int row = 0 ; row < m_table.rowCount() ; row++ ){
 
@@ -727,10 +747,6 @@ int batchdownloader::retryFailed()
 		    reportFinished::finishedStatus::finishedCancelled( state ) ){
 
 			failed.emplace_back( row ) ;
-
-		}else if( reportFinished::finishedStatus::notStarted( state ) ){
-
-			hasNotStarted = true ;
 		}
 	}
 
@@ -740,19 +756,27 @@ int batchdownloader::retryFailed()
 	}
 
 	auto limit = m_settings.maxConcurrentDownloads() ;
-	auto count = std::min( limit,failed.size() ) ;
+	auto running = static_cast< size_t >( m_table.numberCurrentlyRunning() ) ;
+
+	if( running >= limit ){
+
+		return 0 ;
+	}
+
+	for( int row : failed ){
+
+		m_table.setRunningState( reportFinished::finishedStatus::notStarted(),row ) ;
+	}
+
+	auto available = limit - running ;
+	auto count = std::min( available,failed.size() ) ;
 
 	for( size_t i = 0 ; i < count ; i++ ){
 
 		int row = failed[ i ] ;
 		const auto& resolved = utility::resolveEngine( m_table,eng,m_ctx.Engines(),row ) ;
 
-		if( !hasNotStarted ){
-
-			this->downloadRecursively( resolved,row ) ;
-		}else{
-			this->downloadSingle( resolved,row ) ;
-		}
+		this->downloadRecursively( resolved,row ) ;
 	}
 
 	return static_cast< int >( failed.size() ) ;
@@ -779,6 +803,161 @@ int batchdownloader::clearFinished()
 	m_ui.pbBDDownload->setEnabled( m_table.rowCount() > 0 ) ;
 
 	return removed ;
+}
+
+void batchdownloader::importFromFile()
+{
+	auto a = &m_ctx.mainWindow() ;
+	auto b = this->tr( "Set Batch File" ) ;
+	auto c = utility::homePath() ;
+
+	auto e = QFileDialog::getOpenFileName( a,b,c ) ;
+
+	if( !e.isEmpty() ){
+
+		this->getListFromFile( e,false ) ;
+	}
+}
+
+void batchdownloader::exportToFile()
+{
+	QMenu m ;
+	utility::saveDownloadList( m_ctx,m,m_table,false ) ;
+
+	if( !m.actions().isEmpty() ){
+
+		m.actions().first()->trigger() ;
+	}
+}
+
+void batchdownloader::downloadSelected()
+{
+	const auto& eng = this->defaultEngine() ;
+	auto limit = m_settings.maxConcurrentDownloads() ;
+	auto running = static_cast< size_t >( m_table.numberCurrentlyRunning() ) ;
+
+	if( running >= limit ){
+
+		return ;
+	}
+
+	size_t available = limit - running ;
+	size_t started = 0 ;
+
+	for( int row = 0 ; row < m_table.rowCount() && started < available ; row++ ){
+
+		const auto& state = m_table.runningState( row ) ;
+
+		if( reportFinished::finishedStatus::running( state ) ){
+
+			continue ;
+		}
+
+		if( m_table.rowIsVisible( row ) && m_table.rowIsSelected( row ) &&
+		    !reportFinished::finishedStatus::finishedWithSuccess( state ) ){
+
+			const auto& engine = utility::resolveEngine( m_table,eng,m_ctx.Engines(),row ) ;
+			this->downloadSingle( engine,row ) ;
+			started++ ;
+		}
+	}
+}
+
+bool batchdownloader::retryRow( int row )
+{
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return false ;
+	}
+
+	const auto& state = m_table.runningState( row ) ;
+
+	if( reportFinished::finishedStatus::running( state ) ||
+	    reportFinished::finishedStatus::finishedWithSuccess( state ) ){
+
+		return false ;
+	}
+
+	auto running = static_cast< size_t >( m_table.numberCurrentlyRunning() ) ;
+
+	if( running >= m_settings.maxConcurrentDownloads() ){
+
+		return false ;
+	}
+
+	const auto& eng = this->defaultEngine() ;
+	const auto& engine = utility::resolveEngine( m_table,eng,m_ctx.Engines(),row ) ;
+	this->downloadSingle( engine,row ) ;
+
+	return true ;
+}
+
+bool batchdownloader::cancelRow( int row )
+{
+	if( row < 0 || row >= m_table.rowCount() || !m_table.isRunning( row ) ){
+
+		return false ;
+	}
+
+	m_terminator.terminate( row ) ;
+	return true ;
+}
+
+bool batchdownloader::removeRow( int row )
+{
+	if( row < 0 || row >= m_table.rowCount() || m_table.isRunning( row ) ){
+
+		return false ;
+	}
+
+	m_table.removeRow( row ) ;
+	m_ui.pbBDDownload->setEnabled( m_table.rowCount() > 0 ) ;
+	return true ;
+}
+
+QString batchdownloader::rowFilePath( int row ) const
+{
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return {} ;
+	}
+
+	const auto& entry = m_table.entryAt( static_cast< size_t >( row ) ) ;
+	auto folder = m_settings.downloadFolder() ;
+
+	for( const auto& fn : entry.fileNames ){
+
+		auto path = QString::fromUtf8( fn ).trimmed() ;
+
+		if( path.isEmpty() ){
+
+			continue ;
+		}
+
+		QFileInfo fi( path ) ;
+
+		if( fi.isRelative() && !folder.isEmpty() ){
+
+			fi.setFile( QDir( folder ).filePath( path ) ) ;
+		}
+
+		if( fi.exists() && fi.isFile() ){
+
+			return fi.absoluteFilePath() ;
+		}
+	}
+
+	return {} ;
+}
+
+QString batchdownloader::rowUrl( int row ) const
+{
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return {} ;
+	}
+
+	return m_table.url( row ) ;
 }
 
 void batchdownloader::saveData()
@@ -984,7 +1163,8 @@ void batchdownloader::setThumbnail( const std::vector< QByteArray >& fileNames,
 	class meaw
 	{
 	public:
-		meaw( batchdownloader& p,int row ) : m_parent( p ),m_row( row )
+		meaw( batchdownloader& p,uint64_t uid,int w,int h ) :
+			m_parent( &p ),m_uid( uid ),m_width( w ),m_height( h )
 		{
 		}
 		void setPath( const QString& e )
@@ -1003,26 +1183,28 @@ void batchdownloader::setThumbnail( const std::vector< QByteArray >& fileNames,
 
 			if( f.open( QIODevice::ReadOnly ) && pixmap.loadFromData( f.readAll() ) ){
 
-				auto a = settings::tabName::batch ;
-
-				auto w = m_parent.m_settings.thumbnailWidth( a ) ;
-				auto h = m_parent.m_settings.thumbnailHeight( a ) ;
-
-				return modern::coverThumbnail( pixmap,w,h ) ;
+				return modern::coverThumbnail( pixmap,m_width,m_height ) ;
 			}
 
 			return pixmap ;
 		}
 		void fg( const QPixmap& pixmap )
 		{
-			if( !pixmap.isNull() && m_row >= 0 && m_row < m_parent.m_table.rowCount() ){
+			if( !m_parent || pixmap.isNull() ){
+
+				return ;
+			}
+
+			int curRow = m_parent->m_table.rowForUid( m_uid ) ;
+
+			if( curRow >= 0 ){
 
 				auto label = new QLabel() ;
 
 				label->setAlignment( Qt::AlignCenter ) ;
-				label->setPixmap( pixmap ) ;
+				label->setPixmap( modern::roundedThumbnail( pixmap ) ) ;
 
-				m_parent.m_table.get().setCellWidget( m_row,0,label ) ;
+				m_parent->m_table.get().setCellWidget( curRow,0,label ) ;
 			}
 		}
 		meaw move()
@@ -1030,12 +1212,20 @@ void batchdownloader::setThumbnail( const std::vector< QByteArray >& fileNames,
 			return *this ;
 		}
 	private:
-		batchdownloader& m_parent ;
-		int m_row ;
+		QPointer< batchdownloader > m_parent ;
+		uint64_t m_uid = 0 ;
+		int m_width = 0 ;
+		int m_height = 0 ;
 		QString m_filePath ;
 	} ;
 
-	utility::setThumbNail( fileNames,downloadFolder,meaw( *this,row ) ) ;
+	auto a = settings::tabName::batch ;
+	utility::setThumbNail( fileNames,
+			       downloadFolder,
+			       meaw( *this,
+				     m_table.uidAt( row ),
+				     m_settings.thumbnailWidth( a ),
+				     m_settings.thumbnailHeight( a ) ) ) ;
 }
 
 void batchdownloader::getMetaData( const engines::engine& eng,const Items::entry& it,int row )
@@ -1068,11 +1258,26 @@ void batchdownloader::getMetaData( const engines::engine& eng,const Items::entry
 		m_table.replace( e.move(),row ) ;
 	}
 
-	util::Timer( 1000,[ this,row,uiText ]( int counter ){
+	QPointer< batchdownloader > self( this ) ;
+	uint64_t uid = m_table.uidAt( row ) ;
+
+	util::Timer( 1000,[ self,uid,uiText ]( int counter ){
+
+		if( !self ){
+
+			return true ;
+		}
+
+		int curRow = self->m_table.rowForUid( uid ) ;
+
+		if( curRow < 0 ){
+
+			return true ;
+		}
 
 		using ff = reportFinished::finishedStatus ;
 
-		if( ff::running( m_table.runningState( row ) ) ){
+		if( ff::running( self->m_table.runningState( curRow ) ) ){
 
 			QString m = "..." ;
 
@@ -1083,7 +1288,7 @@ void batchdownloader::getMetaData( const engines::engine& eng,const Items::entry
 				m += " ..." ;
 			}
 
-			m_table.setUiText( m + "\n" + uiText,row ) ;
+			self->m_table.setUiText( m + "\n" + uiText,curRow ) ;
 
 			return false ;
 		}else{
@@ -1536,6 +1741,7 @@ void batchdownloader::renameFile( int row )
 			s.emplace_back( m.toUtf8() ) ;
 
 			m_table.setFileNames( row,std::move( s ) ) ;
+			m_table.setUiText( item.text(),row ) ;
 		}
 	}
 }
@@ -1553,12 +1759,6 @@ void batchdownloader::setTimeIntervals( int row )
 			auto u = tableWidget::type::DownloadTimeInterval ;
 
 			m_table.setDownloadingOptions( u,row,a + "-" + b ) ;
-
-		}else if( a.isEmpty() && b.isEmpty() ){
-
-			//Left empty on purpose
-		}else{
-			return ;
 		}
 
 		if( !c.isEmpty() ){
@@ -1849,9 +2049,23 @@ bool batchdownloader::saveSubtitles( const QString& url,const QString& ext,const
 
 	if( !e.isEmpty() ){
 
-		m_ctx.network().get( url,[ e,this ]( const utils::network::reply& reply ){
+		QPointer< batchdownloader > self( this ) ;
 
-			auto s = utility::networkReply( m_ctx,reply ).data() ;
+		m_ctx.network().get( url,[ e,self ]( const utils::network::reply& reply ){
+
+			if( !self ){
+
+				return ;
+			}
+
+			if( !reply.success() ){
+
+				auto x = self->tr( "Failed To Download Subtitle" ) ;
+				self->m_ctx.logger().add( x,utility::loggerID() ) ;
+				return ;
+			}
+
+			auto s = utility::networkReply( self->m_ctx,reply ).data() ;
 
 			QFile f( e ) ;
 
@@ -1859,8 +2073,8 @@ bool batchdownloader::saveSubtitles( const QString& url,const QString& ext,const
 
 				f.write( s ) ;
 			}else{
-				auto x = QObject::tr( "Failed To Open Path For Writing: %1" ).arg( e ) ;
-				m_ctx.logger().add( x,utility::loggerID() ) ;
+				auto x = self->tr( "Failed To Open Path For Writing: %1" ).arg( e ) ;
+				self->m_ctx.logger().add( x,utility::loggerID() ) ;
 			}
 		} ) ;
 	}
@@ -1977,7 +2191,7 @@ void batchdownloader::parseDataFromObject( Items& items,const QJsonObject& obj,c
 		auto function = []( const QJsonValue& e ){
 
 			using tt = engines::engine::baseEngine::timer ;
-			return tt::duration( e.toInt() * 1000 ) ;
+			return tt::duration( static_cast< qint64 >( e.toInt() ) * 1000 ) ;
 		} ;
 
 		if( !array.isEmpty() ){
@@ -2018,11 +2232,21 @@ void batchdownloader::getListFromFile( const QString& e,bool deleteFile )
 			}else{
 				list.replace( "\r","" ) ;
 
-				for( const auto& it : util::split( list,'\n',true ) ){
+				for( const auto& rawLine : util::split( list,'\n',true ) ){
 
-					if( it.startsWith( "http" ) ){
+					auto line = rawLine.trimmed() ;
 
-						items.add( it ) ;
+					if( line.isEmpty() || line.startsWith( '#' ) ){
+
+						continue ;
+					}
+
+					for( const auto& tok : util::split( line,' ',true ) ){
+
+						if( tok.startsWith( "http://" ) || tok.startsWith( "https://" ) ){
+
+							items.add( tok ) ;
+						}
 					}
 				}
 
@@ -2051,16 +2275,7 @@ void batchdownloader::getListFromFile( QMenu& m )
 
 	QObject::connect( ac,&QAction::triggered,[ this ](){
 
-		auto a = &m_ctx.mainWindow() ;
-		auto b = tr( "Set Batch File" ) ;
-		auto c = utility::homePath() ;
-
-		auto e = QFileDialog::getOpenFileName( a,b,c ) ;
-
-		if( !e.isEmpty() ){
-
-			this->getListFromFile( e,false ) ;
-		}		
+		this->importFromFile() ;
 	} ) ;
 }
 
@@ -2187,11 +2402,14 @@ void batchdownloader::showThumbnail( const engines::engine& engine,
 		events( batchdownloader& p,
 			const engines::engine& engine,
 			int index,
+			uint64_t uid,
 			const QString& url,
 			BatchLoggerWrapper< batchdownloader::defaultLogger > logger ) :
 			m_parent( p ),
+			m_self( &p ),
 			m_engine( engine ),
 			m_index( index ),
+			m_uid( uid ),
 			m_url( url ),
 			m_logger( logger )
 		{
@@ -2202,6 +2420,20 @@ void batchdownloader::showThumbnail( const engines::engine& engine,
 		}
 		void done( engines::ProcessExitState,const std::vector< QByteArray >& )
 		{
+			if( !m_self ){
+
+				return ;
+			}
+
+			int curRow = m_self->m_table.rowForUid( m_uid ) ;
+
+			if( curRow < 0 ){
+
+				return ;
+			}
+
+			m_index = curRow ;
+
 			auto enableAll = false ;
 
 			auto data = m_logger.data() ;
@@ -2222,9 +2454,9 @@ void batchdownloader::showThumbnail( const engines::engine& engine,
 					m.setUrl( m_url ) ;
 				}
 
-				m_parent.addItem( this->index(),enableAll,m.move() ) ;
+				m_parent.addItem( curRow,enableAll,m.move() ) ;
 			}else{
-				m_parent.addItem( this->index(),enableAll,m_url ) ;
+				m_parent.addItem( curRow,enableAll,m_url ) ;
 			}
 		}
 		void disableAll()
@@ -2263,8 +2495,10 @@ void batchdownloader::showThumbnail( const engines::engine& engine,
 		}
 	private:
 		batchdownloader& m_parent ;
+		QPointer< batchdownloader > m_self ;
 		const engines::engine& m_engine ;
 		int m_index ;
+		uint64_t m_uid = 0 ;
 		QString m_url ;
 		BatchLoggerWrapper< batchdownloader::defaultLogger > m_logger ;
 	} ;
@@ -2292,7 +2526,7 @@ void batchdownloader::showThumbnail( const engines::engine& engine,
 	args.append( m_table.url( index ) ) ;
 
 	auto ctx = utility::make_ctx( m_ctx,
-				      events( *this,engine,index,url,wrapper ),
+				      events( *this,engine,index,m_table.uidAt( index ),url,wrapper ),
 				      wrapper,
 				      m_terminator.setUp(),
 				      QProcess::ProcessChannel::StandardOutput ) ;
@@ -2413,7 +2647,8 @@ void batchdownloader::dataFromFile( Items& items,
 	auto u = utility::stringConstants::uploadDate() + " " ;
 
 	auto title    = obj.value( "title" ).toString() ;
-	auto date     = obj.value( dFileopts.uploadDate ).toString() ;
+	auto dateVal  = obj.contains( "uploadDate" ) ? obj.value( "uploadDate" ) : obj.value( "upload_date" ) ;
+	auto date     = dateVal.isNull() || dateVal.isUndefined() ? obj.value( dFileopts.uploadDate ).toString() : dateVal.toString() ;
 
 	auto engineName      = obj.value( "engineName" ).toString() ;
 	auto downloadOpts    = obj.value( "downloadOptions" ).toString() ;
@@ -2551,7 +2786,9 @@ void batchdownloader::addClipboardSlot( QString url )
 {
 	if( m_settings.monitorClipboardUrl( settings::tabName::batch ) ){
 
-		if( m_table.hasNoUrl( url ) ){
+		auto row = m_table.rowWithUrl( url ) ;
+
+		if( row == -1 ){
 
 			m_ui.tabWidget->setCurrentIndex( 1 ) ;
 
@@ -2560,6 +2797,13 @@ void batchdownloader::addClipboardSlot( QString url )
 				this->addToList( url,{ false,this->autoDownloadWhenAdded() } ) ;
 			}else{
 				this->addToList( url,{ this->showMetaData(),this->autoDownloadWhenAdded() } ) ;
+			}
+		}else{
+			m_ui.tabWidget->setCurrentIndex( 1 ) ;
+			m_table.selectRow( row ) ;
+			if( auto * item = m_table.get().item( row,1 ) ){
+
+				m_table.get().scrollToItem( item ) ;
 			}
 		}
 	}
@@ -2570,6 +2814,7 @@ void batchdownloader::clearScreen()
 	m_table.clear() ;
 	m_ui.lineEditBDUrlOptions->clear() ;
 	m_ui.lineEditBDUrl->clear() ;
+	m_ui.pbBDDownload->setEnabled( false ) ;
 }
 
 void batchdownloader::hideBasicDownloaderTableList()
@@ -2692,7 +2937,7 @@ void batchdownloader::showList( batchdownloader::listType listType,
 
 				m = w.indexOf( '\n' ) ;
 
-				if( m != -1 ){
+				if( m > 0 ){
 
 					w.truncate( m - 1 ) ;
 				}
@@ -2918,7 +3163,7 @@ void batchdownloader::addItem( int index,bool enableAll,const utility::MediaEntr
 
 		auto h = media.referer().toUtf8() ;
 
-		m_ctx.network().get( u,networkCtx( media,index ),this,m,g,h ) ;
+		m_ctx.network().get( u,networkCtx( media,index,m_table.uidAt( index ) ),this,m,g,h ) ;
 	}else{
 		this->addItemUi( index,enableAll,media ) ;
 	}
@@ -2926,7 +3171,14 @@ void batchdownloader::addItem( int index,bool enableAll,const utility::MediaEntr
 
 void batchdownloader::networkResult( const networkCtx& d,const utils::network::reply& reply )
 {
-	emit this->networkDataSignal( { m_ctx,reply,d.index(),d.media() } ) ;
+	int curRow = m_table.rowForUid( d.uid() ) ;
+
+	if( curRow < 0 ){
+
+		return ;
+	}
+
+	emit this->networkDataSignal( { m_ctx,reply,curRow,d.media() } ) ;
 }
 
 void batchdownloader::addToList( const QString& u,const batchdownloader::downloadOpts& opts )
@@ -2950,7 +3202,7 @@ void batchdownloader::addToList( const QString& u,const batchdownloader::downloa
 
 					continue ;
 
-				}else if( it.startsWith( "yt-dlp" ) ){
+				}else if( it.startsWith( "yt-dlp " ) ){
 
 					this->parseYtdlp( it,items ) ;
 				}else{
@@ -2976,6 +3228,10 @@ void batchdownloader::addToList( const QString& u,const batchdownloader::downloa
 					items.add( xt ) ;
 				}else{
 					m_parent.m_table.selectRow( row ) ;
+					if( auto * item = m_parent.m_table.get().item( row,1 ) ){
+
+						m_parent.m_table.get().scrollToItem( item ) ;
+					}
 				}
 			}
 		}
@@ -2987,7 +3243,7 @@ void batchdownloader::addToList( const QString& u,const batchdownloader::downloa
 			 * https://github.com/54ac/stream-detector
 			 */
 
-			auto m = util::split( it,' ',true ) ;
+			auto m = util::splitPreserveQuotes( it ) ;
 
 			if( m.size() < 3 ){
 
@@ -3073,12 +3329,26 @@ void batchdownloader::reportFinishedStatus( const reportFinished& f,
 					   const std::vector< QByteArray >& fileNames )
 {
 	auto finishedStatus = f.status() ;
+	auto index = finishedStatus.index() ;
+
+	if( index < 0 || index >= m_table.rowCount() ){
+
+		return ;
+	}
 
 	utility::updateFinishedState( f.engine(),m_settings,m_table,"batch",finishedStatus,fileNames ) ;
 
-	auto index = finishedStatus.index() ;
-
 	auto success = finishedStatus.exitState().success() ;
+
+	if( !finishedStatus.exitState().cancelled() ){
+
+		const auto& entry = m_table.entryAt( static_cast< size_t >( index ) ) ;
+		auto title = entry.title.trimmed().isEmpty() ? entry.url : entry.title ;
+		auto filePath = success ? this->rowFilePath( index ) : QString() ;
+		qint64 sizeBytes = !filePath.isEmpty() ? QFileInfo( filePath ).size() : 0 ;
+
+		modern::recordDownload( title,entry.url,filePath,f.engine().name(),sizeBytes ) ;
+	}
 
 	if( success ){
 
@@ -3163,6 +3433,10 @@ void batchdownloader::downloadSingle( const engines::engine& eng,int row )
 		void whenCreated()
 		{
 		}
+		void setIndex( int index )
+		{
+			m_index = index ;
+		}
 		void whenDone( const engines::ProcessExitState& st,const std::vector< QByteArray >& fileNames )
 		{
 			auto b = m_parent.showMetaData() ;
@@ -3198,6 +3472,10 @@ void batchdownloader::downloadRecursively( const engines::engine& eng,int index 
 		}
 		void whenCreated()
 		{
+		}
+		void setIndex( int index )
+		{
+			m_index = index ;
 		}
 		void whenDone( const engines::ProcessExitState& st,const std::vector< QByteArray >& fileNames )
 		{
@@ -3243,7 +3521,10 @@ void batchdownloader::downloadRecursively( const engines::engine& eng,int index 
 
 void batchdownloader::addTextToUi( const QByteArray& data,int index )
 {
-	m_table.setUiText( data,index ) ;
+	if( index >= 0 && index < m_table.rowCount() ){
+
+		m_table.setUiText( data,index ) ;
+	}
 }
 
 void batchdownloader::showHideControls()

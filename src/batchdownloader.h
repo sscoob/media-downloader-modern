@@ -23,6 +23,8 @@
 #include <QStringList>
 #include <QMenu>
 #include <QHash>
+#include <QPointer>
+#include <cstdint>
 
 #include "settings.h"
 #include "utility.h"
@@ -278,6 +280,14 @@ public:
 	int retryFailed() ;
 	int clearFinished() ;
 	bool hasRunning() ;
+	void importFromFile() ;
+	void exportToFile() ;
+	void downloadSelected() ;
+	bool retryRow( int row ) ;
+	bool cancelRow( int row ) ;
+	bool removeRow( int row ) ;
+	QString rowFilePath( int row ) const ;
+	QString rowUrl( int row ) const ;
 signals:
 	void reportFStatus( const reportFinished&,const std::vector< QByteArray >& ) ;
 	void addItemUiSignal( ItemEntries ) ;
@@ -406,8 +416,10 @@ private:
 		public:
 			events( batchdownloader& p,const engines::engine& engine,int index,Event e,bool recursive ) :
 				m_parent( p ),
+				m_self( &p ),
 				m_engine( engine ),
 				m_index( index ),
+				m_uid( p.m_table.uidAt( index ) ),
 				m_event( e.move() ),
 				m_recursive( recursive )
 			{
@@ -438,6 +450,21 @@ private:
 			}
 			void done( engines::ProcessExitState st,const std::vector< QByteArray >& fileNames )
 			{
+				if( !m_self ){
+
+					return ;
+				}
+
+				int curRow = m_self->m_table.rowForUid( m_uid ) ;
+
+				if( curRow < 0 ){
+
+					return ;
+				}
+
+				m_index = curRow ;
+				m_event.setIndex( curRow ) ;
+
 				if( !m_parent.m_table.retriedShortName( static_cast< size_t >( m_index ) ) && this->nameTooLongError( st ) ){
 
 					auto path = m_parent.m_ctx.Settings().downloadFolder() ;
@@ -450,20 +477,27 @@ private:
 
 						m_parent.m_table.setRetryOutputTemplate( m_index,m ) ;
 
-						auto * parent = &m_parent ;
+						QPointer< batchdownloader > self( &m_parent ) ;
 						const auto& engine = m_engine ;
-						auto index = m_index ;
+						uint64_t uid = m_uid ;
 						auto recursive = m_recursive ;
 
-						QTimer::singleShot( 0,parent,[ parent,&engine,index,recursive ](){
+						QTimer::singleShot( 0,self.data(),[ self,&engine,uid,recursive ](){
 
-							if( index >= 0 && index < parent->m_table.rowCount() ){
+							if( !self ){
+
+								return ;
+							}
+
+							int r = self->m_table.rowForUid( uid ) ;
+
+							if( r >= 0 ){
 
 								if( recursive ){
 
-									parent->downloadRecursively( engine,index ) ;
+									self->downloadRecursively( engine,r ) ;
 								}else{
-									parent->downloadSingle( engine,index ) ;
+									self->downloadSingle( engine,r ) ;
 								}
 							}
 						} ) ;
@@ -504,16 +538,29 @@ private:
 			}
 		private:
 			batchdownloader& m_parent ;
+			QPointer< batchdownloader > m_self ;
 			const engines::engine& m_engine ;
 			int m_index ;
+			uint64_t m_uid = 0 ;
 			Event m_event ;
 			bool m_recursive ;
 			QByteArray m_output ;
 		} ;
 
-		auto updater = [ this,index ]( const QByteArray& e ){
+		QPointer< batchdownloader > self( this ) ;
+		uint64_t uid = m_table.uidAt( index ) ;
 
-			emit this->addTextToUiSignal( e,index ) ;
+		auto updater = [ self,uid ]( const QByteArray& e ){
+
+			if( self ){
+
+				int curRow = self->m_table.rowForUid( uid ) ;
+
+				if( curRow >= 0 ){
+
+					emit self->addTextToUiSignal( e,curRow ) ;
+				}
+			}
 		} ;
 
 		auto error  = []( const QByteArray& ){} ;
@@ -775,8 +822,8 @@ private:
 	class networkCtx
 	{
 	public:
-		networkCtx( const utility::MediaEntry& e,int index ) :
-			m_media( e ),m_index( index )
+		networkCtx( const utility::MediaEntry& e,int index,uint64_t uid = 0 ) :
+			m_media( e ),m_index( index ),m_uid( uid )
 		{
 		}
 		networkCtx move()
@@ -787,6 +834,10 @@ private:
 		{
 			return m_index ;
 		}
+		uint64_t uid() const
+		{
+			return m_uid ;
+		}
 		utility::MediaEntry media() const
 		{
 			return std::move( m_media ) ;
@@ -794,6 +845,7 @@ private:
 	private:
 		mutable utility::MediaEntry m_media ;
 		int m_index ;
+		uint64_t m_uid = 0 ;
 	} ;
 
 	const Context& m_ctx ;

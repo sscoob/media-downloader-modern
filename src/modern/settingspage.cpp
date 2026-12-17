@@ -10,19 +10,21 @@
 #include "ui_mainwindow.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFileInfo>
 #include <QIntValidator>
-#include <QShortcut>
-#include <QUrl>
-#include <QComboBox>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QPointer>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QShortcut>
+#include <QStorageInfo>
 #include <QTabBar>
-#include <QTimer>
+#include <QUrl>
 
 namespace {
 // Reads the real tab title so that a language change shows up on its own.
@@ -40,20 +42,23 @@ public:
 private:
     static QString plain(const QString &e)
     {
-        if (e == "General Options")
-            return QObject::tr("General");
-        if (e == "Engine's Options")
-            return QObject::tr("Engines");
-        if (e == "Preset Options")
-            return QObject::tr("Presets");
-        if (e == "Extensions")
-            return QObject::tr("Extensions");
-        if (e == "Url Manager")
-            return QObject::tr("Link rules");
-        if (e == "Proxy Settings")
-            return QObject::tr("Proxy");
-        if (e == "UI Scale")
-            return QObject::tr("Size");
+        struct SectionTitle {
+            const char *source;
+            const char *friendly;
+        };
+        static const SectionTitle kTitles[] = {
+            {"General Options",  QT_TRANSLATE_NOOP("QObject", "General")},
+            {"Engine's Options", QT_TRANSLATE_NOOP("QObject", "Engines")},
+            {"Preset Options",   QT_TRANSLATE_NOOP("QObject", "Presets")},
+            {"Extensions",       QT_TRANSLATE_NOOP("QObject", "Extensions")},
+            {"Url Manager",      QT_TRANSLATE_NOOP("QObject", "Link rules")},
+            {"Proxy Settings",   QT_TRANSLATE_NOOP("QObject", "Proxy")},
+            {"UI Scale",         QT_TRANSLATE_NOOP("QObject", "Size")}
+        };
+        for (const auto &entry : kTitles) {
+            if (e == QLatin1String(entry.source))
+                return QObject::tr(entry.friendly);
+        }
         return e;
     }
     QTabWidget *tabs;
@@ -108,10 +113,20 @@ QVBoxLayout *scrollPage(QWidget *page)
     outer->addWidget(scroll);
     auto *content = new QWidget;
     auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(0, 0, 10, 0);
     layout->setSpacing(14);
     layout->setAlignment(Qt::AlignTop);
     scroll->setWidget(content);
+    QPointer<QWidget> contentPtr(content);
+    auto syncMargins = [contentPtr, layout]() {
+        if (!contentPtr)
+            return;
+        if (contentPtr->isRightToLeft())
+            layout->setContentsMargins(10, 0, 0, 0);
+        else
+            layout->setContentsMargins(0, 0, 10, 0);
+    };
+    syncMargins();
+    new modern::Watch(content, {QEvent::LayoutDirectionChange}, syncMargins);
     return layout;
 }
 
@@ -187,96 +202,65 @@ QVBoxLayout *dialog(QWidget *page, QWidget *trigger, QAbstractButton *cancel)
     m->setSpacing(14);
     return m;
 }
-}
 
-void modern::buildSettingsPage(Ui::MainWindow &u)
+void buildGeneralTab(Ui::MainWindow &u, const modern::ShellActions &actions)
 {
-    auto *outer = pageLayout(u.tabConfigure);
-    auto *top = new QHBoxLayout;
-    top->addWidget(heading(QObject::tr("Settings"), u.tabConfigure), 1);
-    top->addWidget(u.pbConfigureSave);
-    outer->addLayout(top);
-    outer->addSpacing(4);
-
-    auto *body = new QHBoxLayout;
-    body->setSpacing(20);
-    auto *tabs = u.tabWidgetConfigure;
-    auto *nav = new SectionList(u.tabConfigure);
-    auto styleNav = [nav]() {
-        const auto &cur = tokens();
-        nav->setStyleSheet(QStringLiteral(
-            "QListWidget { background: transparent; border: 0; }"
-            "QListWidget::item { padding: 10px 12px; border-radius: 10px; color: %2; }"
-            "QListWidget::item:hover { color: %1; }"
-            "QListWidget::item:selected { background: transparent; color: %1; }")
-            .arg(cur.text.name(), cur.muted.name()));
-    };
-    styleNav();
-    onThemeChanged(nav, styleNav);
-    new Watch(nav, {QEvent::LanguageChange}, [nav]() {
-        nav->doItemsLayout();
-        nav->viewport()->update();
-    });
-    nav->setFixedWidth(148);
-    nav->setTextElideMode(Qt::ElideNone);
-    nav->setWordWrap(true);
-    nav->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    nav->setFrameShape(QFrame::NoFrame);
-    nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    nav->setAccessibleName(QObject::tr("Settings sections"));
-    for (int i = 0; i < tabs->count(); ++i)
-        new SectionItem(tabs, i, nav);
-    nav->setCurrentRow(tabs->currentIndex());
-    // Screen readers select items without making them current
-    QObject::connect(nav, &QListWidget::itemSelectionChanged, tabs, [nav, tabs]() {
-        const auto items = nav->selectedItems();
-        if (!items.isEmpty())
-            tabs->setCurrentIndex(nav->row(items.first()));
-    });
-    QObject::connect(tabs, &QTabWidget::currentChanged, nav, [nav](int i){ nav->setCurrentRow(i); });
-    tabs->tabBar()->hide();
-    tabs->setDocumentMode(true);
-    outer->addLayout(body, 1);
-    body->addWidget(nav);
-    body->addWidget(tabs, 1);
-
-    setRole(u.pbOpenThemeFolder, Role::Icon, "folder-open");
-    setRole(u.pbConfigureDownloadPath, Role::Icon, "folder-open");
-    setRole(u.pbConfigureSetPathToCookieFile, Role::Icon, "cookie");
-    setRole(u.pbConfigureSave, Role::Primary, "save");
-    QObject::connect(u.pbConfigureSave, &QPushButton::clicked, u.pbConfigureSave, []() {
-        toast(QObject::tr("Settings saved"));
-    });
-    // Ctrl+S saves only while Settings is on screen
-    auto *save = new QShortcut(QKeySequence::Save, u.tabConfigure);
-    save->setContext(Qt::WindowShortcut);
-    QObject::connect(save, &QShortcut::activated, u.pbConfigureSave, [&u]() {
-        if (u.tabConfigure->isVisible() && u.pbConfigureSave->isEnabled() && !hasActiveOverlay(u.tabConfigure->window()))
-            u.pbConfigureSave->click();
-    });
-
     auto *general = scrollPage(u.tabWidgetConfigureGeneralOptions);
     auto *box = group(general, QObject::tr("Downloads"));
-    relabel(u.labelConfigureDownloadPath, "Download Path", QObject::tr("Save to"));
-    relabel(u.labelMaximumConcurrentDownloads, "Maximum Concurrent Downloads", QObject::tr("Downloads at the same time"));
-    relabel(u.labelActionsAtStartup, "Actions At Startup", QObject::tr("When the app starts"));
-    relabel(u.cbConfigureShowMetaDataInBatchDownloader, "Show MetaData In Batch Downloader", QObject::tr("Show titles and thumbnails in Batch"));
-    relabel(u.cbconfigureAutoDownload, "Auto Download Added Entries In Batch Downloader", QObject::tr("Start downloading as soon as a link is added to Batch"));
-    relabel(u.cbAutoSaveNotDownloadedMedia, "Auto Save List Of Not Downloaded Media", QObject::tr("Remember unfinished downloads"));
-    relabel(u.cbAutoHideDownloadCompleted, "Auto Hide Downloads When Completed", QObject::tr("Hide finished downloads"));
-    relabel(u.cbUseArchiveFile, "Use Internal Archive File", QObject::tr("Skip things that were downloaded before"));
+    modern::relabel(u.labelConfigureDownloadPath, "Download Path", QObject::tr("Save to"));
+    modern::relabel(u.labelMaximumConcurrentDownloads, "Maximum Concurrent Downloads", QObject::tr("Downloads at the same time"));
+    modern::relabel(u.labelActionsAtStartup, "Actions At Startup", QObject::tr("When the app starts"));
+    modern::relabel(u.cbConfigureShowMetaDataInBatchDownloader, "Show MetaData In Batch Downloader", QObject::tr("Show titles and thumbnails in Batch"));
+    modern::relabel(u.cbconfigureAutoDownload, "Auto Download Added Entries In Batch Downloader", QObject::tr("Start downloading as soon as a link is added to Batch"));
+    modern::relabel(u.cbAutoSaveNotDownloadedMedia, "Auto Save List Of Not Downloaded Media", QObject::tr("Remember unfinished downloads"));
+    modern::relabel(u.cbAutoHideDownloadCompleted, "Auto Hide Downloads When Completed", QObject::tr("Hide finished downloads"));
+    modern::relabel(u.cbUseArchiveFile, "Use Internal Archive File", QObject::tr("Skip things that were downloaded before"));
+
     // Opens what the box says, also before it was saved
     auto *openPath = new QPushButton(QObject::tr("Open"), box->parentWidget());
-    setRole(openPath, Role::Ghost);
+    modern::setRole(openPath, modern::Role::Ghost);
     openPath->setToolTip(QObject::tr("Open this folder"));
-    QObject::connect(openPath, &QPushButton::clicked, openPath, [&u]() {
-        const auto path = u.lineEditConfigureDownloadPath->text().trimmed();
+    QPointer<QLineEdit> pathEdit(u.lineEditConfigureDownloadPath);
+    QObject::connect(openPath, &QPushButton::clicked, openPath, [pathEdit]() {
+        if (!pathEdit)
+            return;
+        const auto path = pathEdit->text().trimmed();
         if (!path.isEmpty() && QDir(path).exists())
             QDesktopServices::openUrl(QUrl::fromLocalFile(path));
         else
-            toast(QObject::tr("This folder does not exist yet"));
+            modern::toast(QObject::tr("This folder does not exist yet"));
     });
     setting(box, u.labelConfigureDownloadPath, QString(), {u.lineEditConfigureDownloadPath, u.pbConfigureDownloadPath, openPath});
+
+    auto *diskFree = modern::caption(QString(), box->parentWidget());
+    diskFree->hide();
+    box->addWidget(diskFree);
+    QPointer<QLabel> freeLabel(diskFree);
+    auto updateDiskFree = [pathEdit, freeLabel]() {
+        if (!pathEdit || !freeLabel)
+            return;
+        const auto path = pathEdit->text().trimmed();
+        if (path.isEmpty()) {
+            freeLabel->hide();
+            return;
+        }
+        const QStorageInfo info(path);
+        if (!info.isValid() || !info.isReady() || info.bytesAvailable() < 0) {
+            freeLabel->hide();
+            return;
+        }
+        const qint64 freeBytes = info.bytesAvailable();
+        freeLabel->setText(QObject::tr("%1 free").arg(modern::formatByteSize(freeBytes)));
+        const auto &t = modern::tokens();
+        const QColor c = freeBytes < qint64(1024) * 1024 * 1024 ? t.danger : t.muted;
+        freeLabel->setStyleSheet(QStringLiteral("color: %1;").arg(c.name()));
+        freeLabel->show();
+    };
+    updateDiskFree();
+    QObject::connect(u.lineEditConfigureDownloadPath, &QLineEdit::textChanged, diskFree, updateDiskFree);
+    new modern::Watch(u.tabWidgetConfigureGeneralOptions, {QEvent::Show}, updateDiskFree);
+    modern::onThemeChanged(diskFree, updateDiskFree);
+
     u.lineEditConfigureMaximuConcurrentDownloads->setValidator(new QIntValidator(1, 32, u.lineEditConfigureMaximuConcurrentDownloads));
     setting(box, u.labelMaximumConcurrentDownloads, QString(), {u.lineEditConfigureMaximuConcurrentDownloads});
     box->addWidget(u.cbConfigureShowMetaDataInBatchDownloader);
@@ -285,82 +269,148 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     box->addWidget(u.cbAutoHideDownloadCompleted);
     box->addWidget(u.cbUseArchiveFile);
 
+    auto *rememberHistory = new QCheckBox(QObject::tr("Remember recent downloads"), box->parentWidget());
+    rememberHistory->setChecked(actions.saveHistoryEnabled ? actions.saveHistoryEnabled() : true);
+    if (actions.setSaveHistoryEnabled) {
+        auto setHistory = actions.setSaveHistoryEnabled;
+        QObject::connect(rememberHistory, &QCheckBox::toggled, rememberHistory, [setHistory](bool checked) {
+            setHistory(checked);
+        });
+    }
+    box->addWidget(rememberHistory);
+
     box = group(general, QObject::tr("Look"));
-    relabel(u.labelConfigureTheme, "Theme(Need A Restart)", QObject::tr("Theme"));
-    relabel(u.labelConfigureLanguage, "Select Language", QObject::tr("Language"));
-    relabel(u.cbShowTrayIcon, "Show Tray Icon", QObject::tr("Keep running in the system tray"));
+    modern::relabel(u.labelConfigureTheme, "Theme(Need A Restart)", QObject::tr("Theme"));
+    modern::relabel(u.labelConfigureLanguage, "Select Language", QObject::tr("Language"));
+    modern::relabel(u.cbShowTrayIcon, "Show Tray Icon", QObject::tr("Keep running in the system tray"));
     setting(box, u.labelConfigureTheme, QObject::tr("Changes apply right away"), {u.comboBoxConfigureDarkTheme, u.pbOpenThemeFolder});
     setting(box, u.labelConfigureLanguage, QString(), {u.cbConfigureLanguage});
     auto *smooth = new QCheckBox(QObject::tr("Smooth animations"), box->parentWidget());
-    smooth->setChecked(motionEnabled());
-    QObject::connect(smooth, &QCheckBox::toggled, [](bool e) { toggleMotion(e); });
+    smooth->setChecked(modern::motionEnabled());
+    QObject::connect(smooth, &QCheckBox::toggled, [](bool e) { modern::toggleMotion(e); });
     box->addWidget(smooth);
     box->addWidget(u.cbShowTrayIcon);
 
     box = group(general, QObject::tr("Notifications"));
-    relabel(u.cbConfigureNotifyWhenDownloadComplete, "Notify When Download Completes", QObject::tr("Tell me when a download finishes"));
-    relabel(u.cbConfigureNotifyWhenAllDownloadCompltes, "Notify When All Downloads Complete", QObject::tr("Tell me when everything is finished"));
+    modern::relabel(u.cbConfigureNotifyWhenDownloadComplete, "Notify When Download Completes", QObject::tr("Tell me when a download finishes"));
+    modern::relabel(u.cbConfigureNotifyWhenAllDownloadCompltes, "Notify When All Downloads Complete", QObject::tr("Tell me when everything is finished"));
     box->addWidget(u.cbConfigureNotifyWhenDownloadComplete);
     box->addWidget(u.cbConfigureNotifyWhenAllDownloadCompltes);
 
     box = group(general, QObject::tr("Startup and tools"));
-    relabel(u.cbConfigureUseSystemEngine, "Use Extension From System If Available", QObject::tr("Use extensions already installed on this computer"));
-    relabel(u.cbConfigureUseSystemSupportingEngine, "Use Deno From System If Available", QObject::tr("Use Deno already installed on this computer"));
+    modern::relabel(u.cbConfigureUseSystemEngine, "Use Extension From System If Available", QObject::tr("Use extensions already installed on this computer"));
+    modern::relabel(u.cbConfigureUseSystemSupportingEngine, "Use Deno From System If Available", QObject::tr("Use Deno already installed on this computer"));
     setting(box, u.labelActionsAtStartup, QString(), {u.comboBoxActionsWhenStarting});
     box->addWidget(u.cbConfigureUseSystemEngine);
     box->addWidget(u.cbConfigureUseSystemSupportingEngine);
 
+    auto *openConfig = new QPushButton(QObject::tr("Open config folder"), box->parentWidget());
+    modern::setRole(openConfig, modern::Role::Secondary, "folder-open");
+    if (actions.openConfigFolder) {
+        auto openCfg = actions.openConfigFolder;
+        QObject::connect(openConfig, &QPushButton::clicked, openConfig, [openCfg]() {
+            openCfg();
+        });
+    } else {
+        openConfig->setEnabled(false);
+    }
+    box->addWidget(openConfig);
+}
+
+void buildEnginesTab(Ui::MainWindow &u)
+{
     auto *engine = scrollPage(u.EngineDefaultOptions);
-    box = group(engine, QObject::tr("Engine"));
-    relabel(u.labelConfigureEngines, "Engine's Name", QObject::tr("Engine"));
+    auto *box = group(engine, QObject::tr("Engine"));
+    modern::relabel(u.labelConfigureEngines, "Engine's Name", QObject::tr("Engine"));
     setting(box, u.labelConfigureEngines, QString(), {u.cbConfigureEngines});
     setting(box, u.labelConfigureTextEncoding, QString(), {u.lineEditConfigureTextEncoding, u.cbDenoEnableAutoDownload});
     setting(box, u.labelPathToCookieFile, QString(), {u.lineEditConfigureCookieBrowserName, u.pbConfigureSetPathToCookieFile, u.cbCookieSource});
+
+    auto *cookieStatus = modern::caption(QString(), box->parentWidget());
+    cookieStatus->hide();
+    box->addWidget(cookieStatus);
+    QPointer<QLineEdit> cookieEdit(u.lineEditConfigureCookieBrowserName);
+    QPointer<QCheckBox> cookieIsBrowser(u.cbCookieSource);
+    QPointer<QLabel> cookieLabel(cookieStatus);
+    auto updateCookieStatus = [cookieEdit, cookieIsBrowser, cookieLabel]() {
+        if (!cookieEdit || !cookieLabel)
+            return;
+        const auto path = cookieEdit->text().trimmed();
+        if (!cookieEdit->isEnabled() || (cookieIsBrowser && cookieIsBrowser->isChecked()) || path.isEmpty()) {
+            cookieLabel->hide();
+            return;
+        }
+        const bool found = QFileInfo::exists(path);
+        cookieLabel->setText(found ? QObject::tr("Cookie file found") : QObject::tr("Cookie file not found"));
+        const auto &t = modern::tokens();
+        const QColor c = found ? t.muted : t.danger;
+        cookieLabel->setStyleSheet(QStringLiteral("color: %1;").arg(c.name()));
+        cookieLabel->show();
+    };
+    updateCookieStatus();
+    QObject::connect(u.lineEditConfigureCookieBrowserName, &QLineEdit::textChanged, cookieStatus, updateCookieStatus);
+    QObject::connect(u.cbCookieSource, &QCheckBox::toggled, cookieStatus, updateCookieStatus);
+    new modern::Watch(u.lineEditConfigureCookieBrowserName, {QEvent::EnabledChange}, updateCookieStatus);
+    new modern::Watch(u.EngineDefaultOptions, {QEvent::Show}, updateCookieStatus);
+    modern::onThemeChanged(cookieStatus, updateCookieStatus);
+
     box = group(engine, QObject::tr("Default download options"));
-    relabel(u.labelConfigureOptionsToAdd, "Options To Add", QObject::tr("New options"));
-    relabel(u.pbConfigureEngineDefaultOptions, "Set Defaults", QObject::tr("Reset to defaults"));
+    modern::relabel(u.labelConfigureOptionsToAdd, "Options To Add", QObject::tr("New options"));
+    modern::relabel(u.pbConfigureEngineDefaultOptions, "Set Defaults", QObject::tr("Reset to defaults"));
     table(box, u.tableWidgetEnginesDefaultOptions);
     setting(box, u.labelConfigureOptionsToAdd, QString(), {u.lineEditAddDefaultDownloadOption});
     buttons(box, {u.pbConfigureEngineDefaultOptions, u.pbAddDefaultDownloadOption});
+}
 
-    box = group(scrollPage(u.tabPresetOptions), QObject::tr("Download presets"));
-    relabel(u.labelConfugureUiName, "Ui Name", QObject::tr("Name"));
-    relabel(u.pbConfigureSetPresetDefaults, "Set Defaults", QObject::tr("Reset to defaults"));
+void buildPresetsTab(Ui::MainWindow &u)
+{
+    auto *box = group(scrollPage(u.tabPresetOptions), QObject::tr("Download presets"));
+    modern::relabel(u.labelConfugureUiName, "Ui Name", QObject::tr("Name"));
+    modern::relabel(u.pbConfigureSetPresetDefaults, "Set Defaults", QObject::tr("Reset to defaults"));
     table(box, u.tableWidgetConfigurePresetOptions);
     setting(box, u.labelConfugureWebSite, QString(), {u.lineEditConfigureWebsite});
     setting(box, u.labelConfugureUiName, QString(), {u.lineEditConfigureUiName});
     setting(box, u.labelConfigureOptionsPresetOptiions, QString(), {u.lineEditConfigurePresetOptions});
     buttons(box, {u.pbConfigureSetPresetDefaults, u.pbConfigureAddToPresetList});
+}
 
+void buildExtensionsTab(Ui::MainWindow &u)
+{
     auto *extensions = scrollPage(u.tabWidgetConfigureExtensions);
-    box = group(extensions, QObject::tr("Extensions"));
-    box->addWidget(caption(QObject::tr("Extensions add support for more websites and tools."), box->parentWidget()));
-    setRole(u.pbConfigureAddAPlugin, Role::Secondary, "plus");
-    setRole(u.pbConfigureUpdateExtensions, Role::Secondary, "refresh-cw");
-    setRole(u.pbConfigureRemoveAPlugin, Role::Danger, "trash-2");
-    setRole(u.pbOpenBinFolder, Role::Secondary, "folder-open");
-    setRole(u.pbOpenExtensionFolder, Role::Secondary, "folder-open");
+    auto *box = group(extensions, QObject::tr("Extensions"));
+    box->addWidget(modern::caption(QObject::tr("Extensions add support for more websites and tools."), box->parentWidget()));
+    modern::setRole(u.pbConfigureAddAPlugin, modern::Role::Secondary, "plus");
+    modern::setRole(u.pbConfigureUpdateExtensions, modern::Role::Secondary, "refresh-cw");
+    modern::setRole(u.pbConfigureRemoveAPlugin, modern::Role::Danger, "trash-2");
+    modern::setRole(u.pbOpenBinFolder, modern::Role::Secondary, "folder-open");
+    modern::setRole(u.pbOpenExtensionFolder, modern::Role::Secondary, "folder-open");
     for (auto *it : {u.pbConfigureAddAPlugin, u.pbConfigureUpdateExtensions, u.pbConfigureRemoveAPlugin})
         box->addWidget(it);
     box = group(extensions, QObject::tr("Folders"));
     box->addWidget(u.pbOpenBinFolder);
     box->addWidget(u.pbOpenExtensionFolder);
+}
 
-    box = group(scrollPage(u.UrlManager), QObject::tr("Link rules"));
+void buildUrlRulesTab(Ui::MainWindow &u)
+{
+    auto *box = group(scrollPage(u.UrlManager), QObject::tr("Link rules"));
     u.label_3->setAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     u.label_3->setProperty("modern", "caption");
     u.label_3->setWordWrap(true);
-    relabel(u.label_3, "Set What Url Should Be Managed By What Engine", QObject::tr("Choose which engine handles which links"));
-    relabel(u.label_4, "Url Filter", QObject::tr("Link contains"));
-    relabel(u.labelConfigureEngines_2, "Engine's Name", QObject::tr("Engine"));
+    modern::relabel(u.label_3, "Set What Url Should Be Managed By What Engine", QObject::tr("Choose which engine handles which links"));
+    modern::relabel(u.label_4, "Url Filter", QObject::tr("Link contains"));
+    modern::relabel(u.labelConfigureEngines_2, "Engine's Name", QObject::tr("Engine"));
     box->addWidget(u.label_3);
     table(box, u.tableWidgetConfigureUrl);
     setting(box, u.label_4, QString(), {u.lineEditConfigureManageUrl});
     setting(box, u.labelConfigureEngines_2, QString(), {u.cbConfigureEnginesUrlManager});
     setting(box, u.label_5, QString(), {u.lineEditConfigureManageOptions});
     buttons(box, {u.pbConfigureManageUrl});
+}
 
-    box = group(scrollPage(u.tabProxySettings), QObject::tr("Proxy"));
+void buildProxyTab(Ui::MainWindow &u)
+{
+    auto *box = group(scrollPage(u.tabProxySettings), QObject::tr("Proxy"));
     box->addWidget(u.rbNoProxy);
     box->addWidget(u.rbUseSystemProxy);
     box->addWidget(u.rbGetFromEnv);
@@ -370,32 +420,41 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     u.labelProxy->setWordWrap(true);
     box->addWidget(u.labelProxy);
     box->addWidget(u.lineEditCustormProxyAddress);
+}
 
-    box = group(scrollPage(u.tabUiScale), QObject::tr("Size of text and buttons"));
+void buildScaleTab(Ui::MainWindow &u)
+{
+    auto *box = group(scrollPage(u.tabUiScale), QObject::tr("Size of text and buttons"));
     for (auto *it : {u.labelUIScaleCurrentValue, u.labelUIScale})
         it->setAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     u.labelUIScale->setProperty("modern", "caption");
-    relabel(u.labelUIScale, "A Restart Is Required After Every Change", QObject::tr("Restart the app after every change"));
+    modern::relabel(u.labelUIScale, "A Restart Is Required After Every Change", QObject::tr("Restart the app after every change"));
     box->addWidget(u.labelUIScaleCurrentValue);
     box->addWidget(u.labelUIScale);
     buttons(box, {u.pbConfigureScaleReset, u.pbConfigureScaleDown, u.pbConfigureScaleUp});
+}
 
+void buildSettingsOverlays(Ui::MainWindow &u)
+{
     auto *edit = dialog(u.EngineDefaultOptions, u.labelEditConfigOptions, u.pbConfigureSaveEditOptionCancel);
-    setRole(u.pbConfigureSaveEditOption, Role::Primary);
-    setRole(u.pbConfigureSaveEditOptionCancel, Role::Secondary);
+    modern::setRole(u.pbConfigureSaveEditOption, modern::Role::Primary);
+    modern::setRole(u.pbConfigureSaveEditOptionCancel, modern::Role::Secondary);
     edit->addWidget(u.textEditConfigureEditOption);
     buttons(edit, {u.pbConfigureSaveEditOptionCancel, u.pbConfigureSaveEditOption});
 
     auto *reset = dialog(u.tabPresetOptions, u.labelBaseConfirmResetPreset, u.pbConfigureConfirmResetNo);
-    setRole(u.pbConfigureConfirmResetYes, Role::Primary);
-    setRole(u.pbConfigureConfirmResetNo, Role::Secondary);
+    modern::setRole(u.pbConfigureConfirmResetYes, modern::Role::Primary);
+    modern::setRole(u.pbConfigureConfirmResetNo, modern::Role::Secondary);
     u.labelBaseConfirmResetPresetText->setAlignment(Qt::AlignLeading | Qt::AlignVCenter);
     u.labelBaseConfirmResetPresetText->setWordWrap(true);
     reset->addWidget(u.labelBaseConfirmResetPresetText);
     buttons(reset, {u.pbConfigureConfirmResetNo, u.pbConfigureConfirmResetYes});
 
     u.pbConfigureQuit->hide();
+}
 
+void applyCompactPolicies(Ui::MainWindow &u)
+{
     // Prevent long switch/radio labels and wide combo boxes from forcing Settings cards wider than the scroll viewport at 780px
     for (auto *b : u.tabWidgetConfigure->findChildren<QAbstractButton *>()) {
         if (b->property("modernInline").toBool())
@@ -418,7 +477,217 @@ void modern::buildSettingsPage(Ui::MainWindow &u)
     }
 }
 
+bool sectionMatchesQuery(QWidget *sectionPage, const QString &sectionTitle, const QString &query)
+{
+    if (sectionTitle.contains(query, Qt::CaseInsensitive))
+        return true;
+    for (auto *lb : sectionPage->findChildren<QLabel *>()) {
+        if (lb->text().contains(query, Qt::CaseInsensitive))
+            return true;
+    }
+    for (auto *btn : sectionPage->findChildren<QAbstractButton *>()) {
+        if (btn->text().contains(query, Qt::CaseInsensitive))
+            return true;
+    }
+    return false;
+}
+
+void wireSettingsSearch(QWidget *page, QTabWidget *tabs, SectionList *nav, QLineEdit *search)
+{
+    Q_UNUSED(page);
+    QPointer<QTabWidget> tabsPtr(tabs);
+    QPointer<SectionList> navPtr(nav);
+
+    auto *clear = new QShortcut(QKeySequence(Qt::Key_Escape), search);
+    clear->setContext(Qt::WidgetShortcut);
+    QObject::connect(clear, &QShortcut::activated, search, &QLineEdit::clear);
+
+    QObject::connect(search, &QLineEdit::textChanged, nav, [tabsPtr, navPtr](const QString &raw) {
+        if (!tabsPtr || !navPtr)
+            return;
+        const auto query = raw.trimmed();
+        int firstMatch = -1;
+        for (int i = 0; i < navPtr->count() && i < tabsPtr->count(); ++i) {
+            auto *item = navPtr->item(i);
+            if (!item)
+                continue;
+            const bool matched = query.isEmpty() || sectionMatchesQuery(tabsPtr->widget(i), item->text(), query);
+            auto flags = item->flags();
+            if (matched)
+                item->setFlags(flags | Qt::ItemIsEnabled);
+            else
+                item->setFlags(flags & ~Qt::ItemIsEnabled);
+            if (matched && firstMatch < 0)
+                firstMatch = i;
+        }
+        if (!query.isEmpty() && firstMatch >= 0 && tabsPtr->currentIndex() != firstMatch)
+            tabsPtr->setCurrentIndex(firstMatch);
+    });
+}
+
+void wireUnsavedIndicator(Ui::MainWindow &u, QLabel *unsaved)
+{
+    QPointer<QLabel> labelPtr(unsaved);
+    auto markDirty = [labelPtr]() {
+        if (labelPtr)
+            labelPtr->show();
+    };
+
+    for (auto *le : {u.lineEditConfigureDownloadPath,
+                     u.lineEditConfigureMaximuConcurrentDownloads,
+                     u.lineEditConfigureTextEncoding,
+                     u.lineEditConfigureCookieBrowserName,
+                     u.lineEditCustormProxyAddress}) {
+        QObject::connect(le, &QLineEdit::textEdited, unsaved, markDirty);
+    }
+
+    for (QAbstractButton *btn : {static_cast<QAbstractButton *>(u.cbConfigureShowMetaDataInBatchDownloader),
+                                 static_cast<QAbstractButton *>(u.cbconfigureAutoDownload),
+                                 static_cast<QAbstractButton *>(u.cbAutoSaveNotDownloadedMedia),
+                                 static_cast<QAbstractButton *>(u.cbAutoHideDownloadCompleted),
+                                 static_cast<QAbstractButton *>(u.cbUseArchiveFile),
+                                 static_cast<QAbstractButton *>(u.cbConfigureNotifyWhenDownloadComplete),
+                                 static_cast<QAbstractButton *>(u.cbConfigureNotifyWhenAllDownloadCompltes),
+                                 static_cast<QAbstractButton *>(u.cbConfigureUseSystemEngine),
+                                 static_cast<QAbstractButton *>(u.cbConfigureUseSystemSupportingEngine),
+                                 static_cast<QAbstractButton *>(u.cbDenoEnableAutoDownload),
+                                 static_cast<QAbstractButton *>(u.cbCookieSource),
+                                 static_cast<QAbstractButton *>(u.rbNoProxy),
+                                 static_cast<QAbstractButton *>(u.rbUseSystemProxy),
+                                 static_cast<QAbstractButton *>(u.rbGetFromEnv),
+                                 static_cast<QAbstractButton *>(u.rbUseManualProxy)}) {
+        QObject::connect(btn, &QAbstractButton::clicked, unsaved, markDirty);
+    }
+
+    QObject::connect(u.pbConfigureSave, &QPushButton::clicked, unsaved, [labelPtr]() {
+        if (labelPtr)
+            labelPtr->hide();
+    });
+}
+}
+
+void modern::buildSettingsPage(Ui::MainWindow &u)
+{
+    buildSettingsPage(u, ShellActions{});
+}
+
+void modern::buildSettingsPage(Ui::MainWindow &u, const ShellActions &actions)
+{
+    auto *outer = pageLayout(u.tabConfigure);
+    auto *top = new QHBoxLayout;
+    top->addWidget(heading(QObject::tr("Settings"), u.tabConfigure), 1);
+    auto *unsaved = caption(QObject::tr("Unsaved changes"), u.tabConfigure);
+    unsaved->hide();
+    top->addWidget(unsaved);
+    top->addWidget(u.pbConfigureSave);
+    outer->addLayout(top);
+    outer->addSpacing(4);
+
+    auto *body = new QHBoxLayout;
+    body->setSpacing(20);
+    auto *tabs = u.tabWidgetConfigure;
+
+    auto *navColumn = new QVBoxLayout;
+    navColumn->setSpacing(8);
+    auto *search = new QLineEdit(u.tabConfigure);
+    search->setPlaceholderText(QObject::tr("Find a setting"));
+    search->setClearButtonEnabled(true);
+    search->setProperty("modernSearch", true);
+    search->setFixedWidth(160);
+
+    auto *nav = new SectionList(u.tabConfigure);
+    QPointer<SectionList> navPtr(nav);
+    auto styleNav = [navPtr]() {
+        if (!navPtr)
+            return;
+        const auto &cur = tokens();
+        navPtr->setStyleSheet(QStringLiteral(
+            "QListWidget { background: transparent; border: 0; }"
+            "QListWidget::item { padding: 10px 12px; border-radius: 10px; color: %2; }"
+            "QListWidget::item:hover { color: %1; }"
+            "QListWidget::item:selected { background: transparent; color: %1; }"
+            "QListWidget::item:disabled { color: %3; }")
+            .arg(cur.text.name(), cur.muted.name(), cur.disabled.name()));
+    };
+    styleNav();
+    onThemeChanged(nav, styleNav);
+    new Watch(nav, {QEvent::LanguageChange}, [navPtr]() {
+        if (!navPtr)
+            return;
+        navPtr->doItemsLayout();
+        navPtr->viewport()->update();
+    });
+    nav->setFixedWidth(160);
+    nav->setTextElideMode(Qt::ElideNone);
+    nav->setWordWrap(true);
+    nav->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    nav->setFrameShape(QFrame::NoFrame);
+    nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    nav->setAccessibleName(QObject::tr("Settings sections"));
+    for (int i = 0; i < tabs->count(); ++i)
+        new SectionItem(tabs, i, nav);
+    nav->setCurrentRow(tabs->currentIndex());
+
+    QPointer<QTabWidget> tabsPtr(tabs);
+    // Screen readers select items without making them current
+    QObject::connect(nav, &QListWidget::itemSelectionChanged, tabs, [navPtr, tabsPtr]() {
+        if (!navPtr || !tabsPtr)
+            return;
+        const auto items = navPtr->selectedItems();
+        if (!items.isEmpty())
+            tabsPtr->setCurrentIndex(navPtr->row(items.first()));
+    });
+    QObject::connect(tabs, &QTabWidget::currentChanged, nav, [navPtr](int i) {
+        if (navPtr)
+            navPtr->setCurrentRow(i);
+    });
+    tabs->tabBar()->hide();
+    tabs->setDocumentMode(true);
+    outer->addLayout(body, 1);
+    navColumn->addWidget(search);
+    navColumn->addWidget(nav, 1);
+    body->addLayout(navColumn);
+    body->addWidget(tabs, 1);
+
+    setRole(u.pbOpenThemeFolder, Role::Icon, "folder-open");
+    setRole(u.pbConfigureDownloadPath, Role::Icon, "folder-open");
+    setRole(u.pbConfigureSetPathToCookieFile, Role::Icon, "cookie");
+    setRole(u.pbConfigureSave, Role::Primary, "save");
+    QObject::connect(u.pbConfigureSave, &QPushButton::clicked, u.pbConfigureSave, []() {
+        toast(QObject::tr("Settings saved"));
+    });
+
+    // Ctrl+S saves only while Settings is on screen
+    auto *save = new QShortcut(QKeySequence::Save, u.tabConfigure);
+    save->setContext(Qt::WindowShortcut);
+    QPointer<QWidget> configurePage(u.tabConfigure);
+    QPointer<QPushButton> saveButton(u.pbConfigureSave);
+    QObject::connect(save, &QShortcut::activated, u.pbConfigureSave, [configurePage, saveButton]() {
+        if (!configurePage || !saveButton)
+            return;
+        if (configurePage->isVisible() && saveButton->isEnabled() && !hasActiveOverlay(configurePage->window()))
+            saveButton->click();
+    });
+
+    buildGeneralTab(u, actions);
+    buildEnginesTab(u);
+    buildPresetsTab(u);
+    buildExtensionsTab(u);
+    buildUrlRulesTab(u);
+    buildProxyTab(u);
+    buildScaleTab(u);
+    buildSettingsOverlays(u);
+    applyCompactPolicies(u);
+    wireSettingsSearch(u.tabConfigure, tabs, nav, search);
+    wireUnsavedIndicator(u, unsaved);
+}
+
 void modern::buildAboutPage(Ui::MainWindow &u)
+{
+    buildAboutPage(u, ShellActions{});
+}
+
+void modern::buildAboutPage(Ui::MainWindow &u, const ShellActions &)
 {
     auto *box = pageLayout(u.tabAbout);
     auto *frame = card(u.tabAbout);

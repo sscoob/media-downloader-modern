@@ -47,12 +47,12 @@ namespace utils{
 		{
 			class Timer{
 			public:
-				Timer( int interval,Function&& function ) :
-					m_function( std::forward< Function >( function ) )
+				Timer( int iv,Function&& fn ) :
+					m_function( std::forward< Function >( fn ) )
 				{
 					auto timer = new QTimer() ;
 
-					QObject::connect( timer,&QTimer::timeout,[ timer,interval,this ](){
+					QObject::connect( timer,&QTimer::timeout,[ timer,iv,this ](){
 
 						timer->stop() ;
 
@@ -64,11 +64,11 @@ namespace utils{
 
 							delete this ;
 						}else{
-							timer->start( interval ) ;
+							timer->start( iv ) ;
 						}
 					} ) ;
 
-					timer->start( interval ) ;
+					timer->start( iv ) ;
 				}
 			private:
 				int m_counter = 0 ;

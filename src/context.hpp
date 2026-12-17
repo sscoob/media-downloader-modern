@@ -17,8 +17,8 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef ARGS_H
-#define ARGS_H
+#ifndef CONTEXT_HPP
+#define CONTEXT_HPP
 
 class translator ;
 class QMainWindow ;

@@ -377,6 +377,7 @@ private:
 	void setCookieSourceLabel( bool ) ;
 	void addAction( QMenu *,const Context&,const QString&,const QString& ) ;
 	void downloadExtension( const QString& ) ;
+	void setUiEnabled( bool ) ;
 	QString setUrl( const QString& e );
 	const Context& m_ctx ;
 	settings& m_settings ;
@@ -413,6 +414,7 @@ private:
 	presetOptions m_presetOptions ;
 	downloadDefaultOptions m_downloadDefaultOptions ;
 	downloadDefaultOptions m_downloadEngineDefaultOptions ;
+	QString m_editingPresetDisplayedName ;
 	bool m_scaleButtonPressed = false ;
 };
 

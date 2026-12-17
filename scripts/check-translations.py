@@ -30,6 +30,8 @@ def keys_in(source):
     for i, t in enumerate(tokens):
         if tokens[i:i + 4] == ["QObject", "::", "tr", "("]:
             key = literal(tokens, i + 4)
+        elif tokens[i:i + 4] == ["QT_TRANSLATE_NOOP", "(", '"QObject"', ","]:
+            key = literal(tokens, i + 4)
         elif t == "relabel" and tokens[i + 1:i + 2] == ["("]:
             # The third argument may be a bare literal instead of QObject::tr().
             j = i + 2
@@ -54,6 +56,11 @@ def check():
     languages = {p.stem for p in (ROOT / "translations").glob("*.qm")} - {"en_US"}
     resources = {node.text for node in ET.parse(MODERN / "modern.qrc").iter("file")}
     errors = []
+    for res in sorted(r for r in resources if r):
+        if not (MODERN / res).is_file():
+            errors.append(f"{res}: missing resource file")
+    if None in resources:
+        errors.append("modern.qrc: empty <file> entry")
     for p in (MODERN / "i18n").glob("*.json"):
         if p.stem not in languages:
             errors.append(f"{p.name}: unknown language")

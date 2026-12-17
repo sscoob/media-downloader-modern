@@ -21,6 +21,8 @@
 
 #include "utility.h"
 #include <QHash>
+#include <QPointer>
+#include <cstdint>
 
 #include "settings.h"
 #include "context.hpp"
@@ -97,6 +99,13 @@ public:
 	int retryFailed() ;
 	int clearFinished() ;
 	bool hasRunning() ;
+	void exportToFile() ;
+	void downloadSelected() ;
+	bool retryRow( int row ) ;
+	bool cancelRow( int row ) ;
+	bool removeRow( int row ) ;
+	QString rowFilePath( int row ) const ;
+	QString rowUrl( int row ) const ;
 private:
 signals:
 	void networkDataSignal( utility::networkReply ) ;

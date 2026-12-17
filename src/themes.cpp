@@ -22,6 +22,7 @@
 #include "modern/theme.h"
 
 #include <QJsonDocument>
+#include <QSaveFile>
 
 themes::themes( const QString& themeName,const QString& themePath )  :
 	m_theme( themeName ),
@@ -66,11 +67,23 @@ QStringList themes::typesTranslated() const
 
 const QString& themes::translatedAt( int s ) const
 {
+	if( s < 0 || static_cast< size_t >( s ) >= m_strings.size() ){
+
+		static const QString empty ;
+		return empty ;
+	}
+
 	return m_strings[ static_cast< size_t >( s ) ].translated ;
 }
 
 const QString& themes::unTranslatedAt( int s ) const
 {
+	if( s < 0 || static_cast< size_t >( s ) >= m_strings.size() ){
+
+		static const QString empty ;
+		return empty ;
+	}
+
 	return m_strings[ static_cast< size_t >( s ) ].untranslated ;
 }
 
@@ -109,7 +122,11 @@ void themes::setComboBox( QComboBox& cb,const QString& dm ) const
 {
 	cb.clear() ;
 
-	cb.addItems( this->typesTranslated() ) ;
+	for( size_t i = 0 ; i < m_strings.size() ; i++ ){
+
+		cb.addItem( m_strings[ i ].translated ) ;
+		cb.setItemData( static_cast< int >( i ),m_strings[ i ].untranslated ) ;
+	}
 
 	cb.setCurrentIndex( this->unTranslatedIndexAt( dm ) ) ;
 }
@@ -248,40 +265,38 @@ QJsonObject themes::defaultLightTheme() const
 	return obj ;
 }
 
+namespace Themes
+{
+namespace local
+{
+static void writeThemeJsonIfMissing( const QString& path,const QJsonObject& obj )
+{
+	if( QFile::exists( path ) ){
+
+		return ;
+	}
+
+	QSaveFile f( path ) ;
+
+	if( f.open( QIODevice::WriteOnly ) ){
+
+		const QByteArray data = QJsonDocument( obj ).toJson( QJsonDocument::Indented ) ;
+
+		if( f.write( data ) == data.size() ){
+
+			f.commit() ;
+		}
+	}
+}
+}
+}
+
 void themes::set( QApplication& app ) const
 {
-	if( !QFile::exists( m_themePath ) ){
+	QDir().mkpath( m_themePath ) ;
 
-		QDir().mkpath( m_themePath ) ;
-	}
-
-	auto defaultDarkThemePath = this->defaultDarkthemeFullPath() ;
-
-	if( !QFile::exists( defaultDarkThemePath ) ){
-
-		QFile f( defaultDarkThemePath ) ;
-
-		if( f.open( QIODevice::WriteOnly ) ){
-
-			QJsonDocument doc( this->defaultDarkTheme() ) ;
-
-			f.write( doc.toJson( QJsonDocument::Indented ) ) ;
-		}
-	}
-
-	auto defaultPureDarkThemePath = this->defaultPureDarkthemeFullPath() ;
-
-	if( !QFile::exists( defaultPureDarkThemePath ) ){
-
-		QFile f( defaultPureDarkThemePath ) ;
-
-		if( f.open( QIODevice::WriteOnly ) ){
-
-			QJsonDocument doc( this->defaultPureDarkTheme() ) ;
-
-			f.write( doc.toJson( QJsonDocument::Indented ) ) ;
-		}
-	}
+	Themes::local::writeThemeJsonIfMissing( this->defaultDarkthemeFullPath(),this->defaultDarkTheme() ) ;
+	Themes::local::writeThemeJsonIfMissing( this->defaultPureDarkthemeFullPath(),this->defaultPureDarkTheme() ) ;
 
 	// The built in dark themes are files the user may have edited
 	bool customized = false ;
@@ -297,15 +312,20 @@ void themes::set( QApplication& app ) const
 
 			QFile f( s ) ;
 
+			auto applyFallbackDark = [ & ](){
+
+				this->setTheme( app,m_theme == "Pure Dark" ? this->defaultPureDarkTheme() : this->defaultDarkTheme() ) ;
+			} ;
+
 			if( !f.open( QIODevice::ReadOnly ) ){
 
-				this->setDefaultTheme( app ) ;
+				applyFallbackDark() ;
 			}else{
 				auto obj = QJsonDocument::fromJson( f.readAll() ).object() ;
 
 				if( obj.isEmpty() ){
 
-					this->setDefaultTheme( app ) ;
+					applyFallbackDark() ;
 				}else{
 					this->setTheme( app,obj ) ;
 
@@ -436,10 +456,7 @@ static QColor getRGBA( const QJsonArray& aa )
 	}
 }
 
-}
-}
-
-QColor themes::getColor( const QString& e,const QJsonObject& obj ) const
+static QColor colorFromJson( const QString& e,const QJsonObject& obj )
 {
 	auto oo = obj.value( e ).toObject() ;
 
@@ -490,11 +507,41 @@ QColor themes::getColor( const QString& e,const QJsonObject& obj ) const
 	}
 }
 
+}
+}
+
+QColor themes::getColor( const QString& e,const QJsonObject& obj ) const
+{
+	QColor c = Themes::local::colorFromJson( e,obj ) ;
+
+	if( c.isValid() ){
+
+		return c ;
+	}
+
+	const QJsonObject fallback = ( m_theme == "Light" )
+		? this->defaultLightTheme()
+		: ( m_theme == "Pure Dark" ? this->defaultPureDarkTheme() : this->defaultDarkTheme() ) ;
+
+	c = Themes::local::colorFromJson( e,fallback ) ;
+
+	if( c.isValid() ){
+
+		return c ;
+	}
+
+	return QApplication::palette().color( QPalette::Window ) ;
+}
+
 void themes::updateThemes()
 {
 	auto s = QDir( m_themePath ).entryList( { "*.json" },QDir::Filter::Files ) ;
 
 	s.removeOne( m_defaultDarkTheme + ".json" ) ;
+	s.removeOne( "Dark.json" ) ;
+	s.removeOne( "Pure Dark.json" ) ;
+	s.removeOne( "Light.json" ) ;
+	s.removeOne( "Platform Default.json" ) ;
 
 	for( auto& it : s ){
 
@@ -503,7 +550,10 @@ void themes::updateThemes()
 			it.chop( 5 ) ;
 		}
 
-		m_strings.emplace_back( it,it ) ;
+		if( !this->typesUntranslated().contains( it ) ){
+
+			m_strings.emplace_back( it,it ) ;
+		}
 	}
 }
 

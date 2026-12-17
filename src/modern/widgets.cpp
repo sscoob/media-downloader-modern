@@ -9,11 +9,13 @@
 
 #include <QAbstractItemModel>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
+#include <QHash>
 #include <QPainter>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QTimer>
-#include <QUrl>
 
 #include <memory>
 
@@ -28,11 +30,13 @@ std::function< void() > later( QObject * parent,int ms,std::function< void() > f
 
 	QObject::connect( timer,&QTimer::timeout,parent,std::move( f ) ) ;
 
-	return [ timer ](){
+	QPointer< QTimer > timerPtr( timer ) ;
 
-		if( !timer->isActive() ){
+	return [ timerPtr ](){
 
-			timer->start() ;
+		if( timerPtr && !timerPtr->isActive() ){
+
+			timerPtr->start() ;
 		}
 	} ;
 }
@@ -129,7 +133,19 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 
 	auto m = new QHBoxLayout( field ) ;
 
-	m->setContentsMargins( 14,6,6,6 ) ;
+	auto updateMargins = [ m,field ](){
+
+		if( field->isRightToLeft() ){
+
+			m->setContentsMargins( 6,6,14,6 ) ;
+		}else{
+			m->setContentsMargins( 14,6,6,6 ) ;
+		}
+	} ;
+
+	updateMargins() ;
+
+	new Watch( field,{ QEvent::LayoutDirectionChange },updateMargins ) ;
 	m->setSpacing( 4 ) ;
 
 	auto link = new QLabel( field ) ;
@@ -173,7 +189,7 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 
 		QObject::connect( playlistChip,&QPushButton::clicked,url,[ url,openInPlaylist ](){
 
-			auto clean = webLink( url->text() ) ;
+			auto clean = parseWebLink( url->text() ) ;
 
 			if( !clean.isEmpty() ){
 
@@ -189,10 +205,16 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 
 	clear->setVisible( false ) ;
 
-	onThemeChanged( field,[ updateIcons,clear ](){
+	QPointer< QAction > clearPtr( clear ) ;
+
+	onThemeChanged( field,[ updateIcons,clearPtr ](){
 
 		updateIcons() ;
-		clear->setIcon( icon( "x",tokens().muted ) ) ;
+
+		if( clearPtr ){
+
+			clearPtr->setIcon( icon( "x",tokens().muted ) ) ;
+		}
 	} ) ;
 
 	auto syncClear = [ clear,url ](){
@@ -215,45 +237,50 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 	QPointer< QLineEdit > urlPtr( url ) ;
 	QPointer< Field > fieldPtr( field ) ;
 
-	auto syncSuggest = [ suggestPtr,playlistChipPtr,urlPtr,fieldPtr,used ](){
+	QList< QPointer< QWidget > > trailingPtrs ;
+
+	for( auto * it : trailing ){
+
+		trailingPtrs.append( it ) ;
+	}
+
+	auto syncSuggest = [ suggestPtr,playlistChipPtr,urlPtr,fieldPtr,trailingPtrs,used ](){
 
 		if( !suggestPtr || !urlPtr || !fieldPtr ){
 
 			return ;
 		}
 
-		auto current = webLink( urlPtr->text() ) ;
+		int visibleTrailing = 0 ;
+
+		for( const auto& it : trailingPtrs ){
+
+			if( it && !it->isHidden() ){
+
+				visibleTrailing++ ;
+			}
+		}
+
+		const int extraWidth = visibleTrailing > 1 ? 140 : 0 ;
+
+		auto current = parseWebLink( urlPtr->text() ) ;
 
 		if( playlistChipPtr ){
 
-			auto showPl = !current.isEmpty() && isPlaylistLink( current ) && urlPtr->isEnabled() && fieldPtr->width() > 500 ;
+			auto showPl = !current.isEmpty() && parseIsPlaylistLink( current ) && urlPtr->isEnabled() &&
+				      fieldPtr->width() > ( 500 + extraWidth ) ;
 
 			playlistChipPtr->setVisible( showPl ) ;
 		}
 
-		auto link = urlPtr->text().isEmpty() && urlPtr->isEnabled() ? webLink( QApplication::clipboard()->text() ) : QString() ;
+		auto link = urlPtr->text().isEmpty() && urlPtr->isEnabled() ? parseWebLink( QApplication::clipboard()->text() ) : QString() ;
 
-		auto show = !link.isEmpty() && link != *used && fieldPtr->width() > 460 ;
+		auto show = !link.isEmpty() && link != *used && fieldPtr->width() > ( 460 + extraWidth ) ;
 
 		if( show ){
 
-			QUrl u( link ) ;
-
-			auto host = u.host() ;
-
-			if( host.startsWith( QStringLiteral( "www." ),Qt::CaseInsensitive ) ){
-
-				host.remove( 0,4 ) ;
-			}
-
-			auto shortLink = host + u.path() ;
-
-			if( u.hasQuery() ){
-
-				shortLink += "?" + u.query() ;
-			}
-
-			auto maxW = qBound( 90,fieldPtr->width() - 420,190 ) ;
+			auto shortLink = formatShortUrl( link ) ;
+			auto maxW = qBound( 90,fieldPtr->width() - ( 420 + extraWidth ),190 ) ;
 			auto text = QObject::tr( "Paste %1" ).arg( suggestPtr->fontMetrics().elidedText( shortLink,Qt::ElideRight,maxW ) ) ;
 
 			suggestPtr->setText( text ) ;
@@ -288,14 +315,15 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 			return ;
 		}
 
-		auto link = webLink( text ) ;
+		auto links = parseWebLinks( text ) ;
+		auto link  = links.isEmpty() ? parseWebLink( text ) : links.first() ;
 
 		if( !link.isEmpty() ){
 
 			*used = link ;
 
-			// Automatically unwrap links copied with surrounding quotes or brackets
-			if( link != text.trimmed() ){
+			// Automatically unwrap single links copied with surrounding quotes or brackets
+			if( links.size() <= 1 && link != text.trimmed() ){
 
 				*unwrapping = true ;
 				url->setText( link ) ;
@@ -354,6 +382,51 @@ namespace
 	{
 		return text == e.options || ( !e.alias.isEmpty() && text.contains( e.alias ) ) ;
 	}
+
+	QString stripManagedFlags( const QString& text )
+	{
+		static const QRegularExpression sectionsRe( QStringLiteral( "(?:^|\\s)--download-sections\\s+\\S+" ) ) ;
+		static const QRegularExpression subsRe( QStringLiteral( "(?:^|\\s)--(?:write-subs|embed-subs|write-auto-subs)(?=\\s|$)" ) ) ;
+
+		auto out = text ;
+
+		out.remove( sectionsRe ) ;
+		out.remove( subsRe ) ;
+
+		return out.simplified() ;
+	}
+
+	QString appendManagedFlags( const QString& base,const QString& fromNorm,const QString& toNorm,bool subs,bool autoSubs )
+	{
+		auto out = stripManagedFlags( base ) ;
+		QStringList parts ;
+
+		if( !out.isEmpty() ){
+
+			parts.append( out ) ;
+		}
+
+		const int fromSec = parseTimeStampSeconds( fromNorm ) ;
+		const int toSec   = parseTimeStampSeconds( toNorm ) ;
+
+		if( fromSec >= 0 && toSec > fromSec ){
+
+			parts.append( QStringLiteral( "--download-sections *%1-%2" ).arg( fromNorm,toNorm ) ) ;
+		}
+
+		if( subs ){
+
+			parts.append( QStringLiteral( "--write-subs" ) ) ;
+			parts.append( QStringLiteral( "--embed-subs" ) ) ;
+
+			if( autoSubs ){
+
+				parts.append( QStringLiteral( "--write-auto-subs" ) ) ;
+			}
+		}
+
+		return parts.join( QLatin1Char( ' ' ) ) ;
+	}
 }
 
 QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPushButton * menu,QWidget * advanced )
@@ -372,9 +445,75 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 	bar->setSizePolicy( QSizePolicy::Preferred,QSizePolicy::Fixed ) ;
 
-	auto drawer = new Collapsible( advanced,14,area ) ;
+	auto clipCard   = card( area ) ;
+	auto clipLayout = new QVBoxLayout( clipCard ) ;
+
+	clipLayout->setContentsMargins( 18,14,14,14 ) ;
+	clipLayout->setSpacing( 10 ) ;
+
+	auto clipRow   = new QHBoxLayout() ;
+
+	clipRow->setContentsMargins( 0,0,0,0 ) ;
+	clipRow->setSpacing( 8 ) ;
+
+	auto clipLabel = new QLabel( QObject::tr( "Clip" ),clipCard ) ;
+
+	clipLabel->setProperty( "modern","caption" ) ;
+	clipLabel->setFixedWidth( 56 ) ;
+
+	auto fromEdit = new QLineEdit( clipCard ) ;
+
+	fromEdit->setPlaceholderText( QStringLiteral( "00:00:00" ) ) ;
+	fromEdit->setAccessibleName( QObject::tr( "Start time" ) ) ;
+	fromEdit->setMaximumWidth( 100 ) ;
+
+	auto dashLabel = new QLabel( QString::fromUtf8( "\xe2\x80\x93" ),clipCard ) ;
+
+	auto toEdit = new QLineEdit( clipCard ) ;
+
+	toEdit->setPlaceholderText( QStringLiteral( "00:00:00" ) ) ;
+	toEdit->setAccessibleName( QObject::tr( "End time" ) ) ;
+	toEdit->setMaximumWidth( 100 ) ;
+
+	auto clearClip = new QPushButton( QObject::tr( "Clear" ),clipCard ) ;
+
+	setRole( clearClip,Role::Ghost ) ;
+	clearClip->hide() ;
+
+	auto clipHint = caption( QString(),clipCard ) ;
+
+	clipHint->hide() ;
+
+	clipRow->addWidget( clipLabel ) ;
+	clipRow->addWidget( fromEdit ) ;
+	clipRow->addWidget( dashLabel ) ;
+	clipRow->addWidget( toEdit ) ;
+	clipRow->addWidget( clearClip ) ;
+	clipRow->addWidget( clipHint ) ;
+	clipRow->addStretch() ;
+
+	auto subRow       = new QHBoxLayout() ;
+
+	subRow->setContentsMargins( 0,0,0,0 ) ;
+	subRow->setSpacing( 14 ) ;
+
+	auto subCheck     = new QCheckBox( QObject::tr( "Subtitles" ),clipCard ) ;
+	auto autoSubCheck = new QCheckBox( QObject::tr( "Auto-generated" ),clipCard ) ;
+
+	autoSubCheck->setEnabled( false ) ;
+
+	subRow->addWidget( subCheck ) ;
+	subRow->addWidget( autoSubCheck ) ;
+	subRow->addStretch() ;
+
+	clipLayout->addLayout( clipRow ) ;
+	clipLayout->addLayout( subRow ) ;
+
+	auto clipCol = new Collapsible( clipCard,14,area ) ;
+	auto drawer  = new Collapsible( advanced,14,area ) ;
 
 	both->addWidget( bar ) ;
+	both->addWidget( clipCol ) ;
 	both->addWidget( drawer ) ;
 	both->addStretch() ;
 
@@ -400,47 +539,6 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	add( "720p",QObject::tr( "HD video, smaller file" ),QString( video ).arg( 720 ),"format_note*=720p" ) ;
 	add( "MP3",QObject::tr( "Audio only" ),mp3,"--audio-format mp3" ) ;
 
-	auto busy = std::make_shared< bool >( false ) ;
-
-	auto sync = [ chips,options,engine,busy ](){
-
-		*busy = true ;
-
-		auto text  = options->text().trimmed() ;
-		auto ytDlp = engine->currentText().contains( "yt-dlp" ) ;
-
-		for( const auto& it : chips ){
-
-			it.button->setChecked( matches( it,text ) ) ;
-			it.button->setVisible( ytDlp || it.options.isEmpty() ) ;
-			it.button->setEnabled( options->isEnabled() ) ;
-		}
-
-		*busy = false ;
-	} ;
-
-	for( const auto& it : chips ){
-
-		// Not clicked(): screen readers toggle without clicking
-		QObject::connect( it.button,&QPushButton::toggled,bar,[ it,options,sync,busy ](){
-
-			if( !*busy ){
-
-				if( options->text() != it.options ){
-
-					options->setText( it.options ) ;
-				}else{
-					sync() ;
-				}
-			}
-		} ) ;
-	}
-
-	QObject::connect( options,&QLineEdit::textChanged,bar,sync ) ;
-	QObject::connect( engine,&QComboBox::currentTextChanged,bar,sync ) ;
-
-	new Watch( options,{ QEvent::EnabledChange },sync ) ;
-
 	menu->setProperty( "modern","chip" ) ;
 	menu->setProperty( "hasMenu",true ) ;
 	menu->setCursor( Qt::PointingHandCursor ) ;
@@ -451,6 +549,19 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	m->addWidget( menu ) ;
 	m->addStretch() ;
 
+	auto clipText = QObject::tr( "Clip & subs" ) ;
+	clipText.replace( QLatin1Char( '&' ),QStringLiteral( "&&" ) ) ;
+	auto clipBtn = new QPushButton( clipText,bar ) ;
+
+	setRole( clipBtn,Role::Ghost,"scissors" ) ;
+
+	clipBtn->setCheckable( true ) ;
+	clipBtn->setSizePolicy( QSizePolicy::Fixed,QSizePolicy::Fixed ) ;
+
+	QObject::connect( clipBtn,&QPushButton::toggled,clipCol,&Collapsible::setOpen ) ;
+
+	m->addWidget( clipBtn ) ;
+
 	auto toggle = new QPushButton( QObject::tr( "Advanced" ),bar ) ;
 
 	setRole( toggle,Role::Ghost,"sliders-horizontal" ) ;
@@ -460,13 +571,174 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 	QObject::connect( toggle,&QPushButton::toggled,drawer,&Collapsible::setOpen ) ;
 
+	m->addWidget( toggle ) ;
+
+	auto busy = std::make_shared< bool >( false ) ;
+
+	auto currentClipRange = [ fromEdit,toEdit,clearClip,clipHint ]( QString& fromOut,QString& toOut ) -> bool {
+
+		const bool hasFrom = !fromEdit->text().trimmed().isEmpty() ;
+		const bool hasTo   = !toEdit->text().trimmed().isEmpty() ;
+
+		clearClip->setVisible( hasFrom || hasTo ) ;
+
+		bool fromOk = false ;
+		bool toOk   = false ;
+
+		const auto fromNorm = normalizeTimeStamp( fromEdit->text(),&fromOk ) ;
+		const auto toNorm   = normalizeTimeStamp( toEdit->text(),&toOk ) ;
+
+		const int fromSec = parseTimeStampSeconds( fromNorm ) ;
+		const int toSec   = parseTimeStampSeconds( toNorm ) ;
+
+		if( ( hasFrom && !fromOk ) || ( hasTo && !toOk ) ){
+
+			clipHint->setText( QObject::tr( "Use mm:ss or hh:mm:ss" ) ) ;
+			clipHint->show() ;
+			return false ;
+		}
+
+		if( hasFrom && hasTo && toSec <= fromSec ){
+
+			clipHint->setText( QObject::tr( "End time must be after start time" ) ) ;
+			clipHint->show() ;
+			return false ;
+		}
+
+		clipHint->hide() ;
+
+		if( hasFrom && hasTo && fromSec >= 0 && toSec > fromSec ){
+
+			fromOut = fromNorm ;
+			toOut   = toNorm ;
+			return true ;
+		}
+
+		return false ;
+	} ;
+
+	auto sync = [ chips,options,engine,clipBtn,clipCol,clipCard,subCheck,currentClipRange,busy ](){
+
+		*busy = true ;
+
+		auto text  = options->text().trimmed() ;
+		auto base  = stripManagedFlags( text ) ;
+		auto ytDlp = engine->currentText().contains( QStringLiteral( "yt-dlp" ),Qt::CaseInsensitive ) ;
+
+		for( const auto& it : chips ){
+
+			it.button->setChecked( matches( it,base ) ) ;
+			it.button->setVisible( ytDlp || it.options.isEmpty() ) ;
+			it.button->setEnabled( options->isEnabled() ) ;
+		}
+
+		clipBtn->setVisible( ytDlp ) ;
+		clipBtn->setEnabled( options->isEnabled() ) ;
+		clipCard->setEnabled( options->isEnabled() ) ;
+
+		if( !ytDlp && clipCol->isOpen() ){
+
+			clipBtn->setChecked( false ) ;
+		}
+
+		QString fromNorm ;
+		QString toNorm ;
+		const bool hasValidClip = currentClipRange( fromNorm,toNorm ) ;
+		const bool hasActive    = hasValidClip || subCheck->isChecked() ;
+
+		clipBtn->setProperty( prop::badge,hasActive ) ;
+		clipBtn->update() ;
+
+		*busy = false ;
+	} ;
+
+	auto applyModifiers = [ options,subCheck,autoSubCheck,currentClipRange,sync,busy ](){
+
+		autoSubCheck->setEnabled( subCheck->isChecked() ) ;
+
+		if( *busy ){
+
+			return ;
+		}
+
+		QString fromNorm ;
+		QString toNorm ;
+
+		currentClipRange( fromNorm,toNorm ) ;
+
+		auto next = appendManagedFlags( options->text(),fromNorm,toNorm,
+						subCheck->isChecked(),autoSubCheck->isChecked() ) ;
+
+		if( options->text() != next ){
+
+			options->setText( next ) ;
+		}else{
+			sync() ;
+		}
+	} ;
+
+	for( const auto& it : chips ){
+
+		// Not clicked(): screen readers toggle without clicking
+		QObject::connect( it.button,&QPushButton::toggled,bar,[ it,options,subCheck,autoSubCheck,currentClipRange,sync,busy ](){
+
+			if( !*busy ){
+
+				QString fromNorm ;
+				QString toNorm ;
+
+				currentClipRange( fromNorm,toNorm ) ;
+
+				auto next = appendManagedFlags( it.options,fromNorm,toNorm,
+								subCheck->isChecked(),autoSubCheck->isChecked() ) ;
+
+				if( options->text() != next ){
+
+					options->setText( next ) ;
+				}else{
+					sync() ;
+				}
+			}
+		} ) ;
+	}
+
+	auto normalizeField = [ applyModifiers ]( QLineEdit * ed ){
+
+		bool ok = false ;
+		auto norm = normalizeTimeStamp( ed->text(),&ok ) ;
+
+		if( ok && norm != ed->text() ){
+
+			ed->setText( norm ) ;
+		}
+
+		applyModifiers() ;
+	} ;
+
+	QObject::connect( fromEdit,&QLineEdit::editingFinished,clipCard,[ fromEdit,normalizeField ](){ normalizeField( fromEdit ) ; } ) ;
+	QObject::connect( toEdit,&QLineEdit::editingFinished,clipCard,[ toEdit,normalizeField ](){ normalizeField( toEdit ) ; } ) ;
+	QObject::connect( fromEdit,&QLineEdit::textChanged,clipCard,applyModifiers ) ;
+	QObject::connect( toEdit,&QLineEdit::textChanged,clipCard,applyModifiers ) ;
+	QObject::connect( clearClip,&QPushButton::clicked,clipCard,[ fromEdit,toEdit,applyModifiers ](){
+
+		fromEdit->clear() ;
+		toEdit->clear() ;
+		applyModifiers() ;
+	} ) ;
+
+	QObject::connect( subCheck,&QCheckBox::toggled,clipCard,applyModifiers ) ;
+	QObject::connect( autoSubCheck,&QCheckBox::toggled,clipCard,applyModifiers ) ;
+
+	QObject::connect( options,&QLineEdit::textChanged,bar,sync ) ;
+	QObject::connect( engine,&QComboBox::currentTextChanged,bar,sync ) ;
+
+	new Watch( options,{ QEvent::EnabledChange },sync ) ;
+
 	// The "hide controls" actions also hide the engine box
 	new Watch( engine,{ QEvent::ShowToParent,QEvent::HideToParent },[ area,engine ](){
 
 		area->setVisible( !engine->isHidden() ) ;
 	} ) ;
-
-	m->addWidget( toggle ) ;
 
 	sync() ;
 
@@ -510,7 +782,6 @@ namespace
 		EmptyState( QTableWidget * t,const QString& iconName,const QString& title,const QString& text ) :
 			QWidget( t->viewport() ),m_table( t ),m_iconName( iconName )
 		{
-			this->setObjectName( "modernEmptyState" ) ;
 			this->setAttribute( Qt::WA_TransparentForMouseEvents ) ;
 
 			auto m = new QVBoxLayout( this ) ;
@@ -619,11 +890,30 @@ namespace
 		QLabel * m_filterText ;
 		bool m_filtered = false ;
 	} ;
+
+	QHash< QTableWidget *,QPointer< QWidget > >& emptyStates()
+	{
+		static QHash< QTableWidget *,QPointer< QWidget > > map ;
+
+		return map ;
+	}
 }
 
 void emptyState( QTableWidget * t,const QString& iconName,const QString& title,const QString& text )
 {
-	new EmptyState( t,iconName,title,text ) ;
+	if( !t ){
+
+		return ;
+	}
+
+	auto w = new EmptyState( t,iconName,title,text ) ;
+
+	emptyStates().insert( t,w ) ;
+
+	QObject::connect( t,&QObject::destroyed,[ t ](){
+
+		emptyStates().remove( t ) ;
+	} ) ;
 }
 
 void refreshEmptyState( QTableWidget * t )
@@ -633,9 +923,9 @@ void refreshEmptyState( QTableWidget * t )
 		return ;
 	}
 
-	if( auto w = t->viewport()->findChild< QWidget * >( "modernEmptyState",Qt::FindDirectChildrenOnly ) ){
+	if( auto w = emptyStates().value( t ) ){
 
-		static_cast< EmptyState * >( w )->sync() ;
+		static_cast< EmptyState * >( w.data() )->sync() ;
 	}
 }
 }

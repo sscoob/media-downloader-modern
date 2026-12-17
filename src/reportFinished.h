@@ -23,6 +23,8 @@
 #include "engines.h"
 #include "tableWidget.h"
 
+#include <cstdint>
+
 class reportFinished
 {
 public:
@@ -102,6 +104,14 @@ public:
 		{
 			return m_index ;
 		}
+		void setIndex( int i )
+		{
+			m_index = i ;
+		}
+		uint64_t uid() const
+		{
+			return m_uid ;
+		}
 		enum class state{ cancelled,done,running } ;
 		bool continuing() const
 		{
@@ -123,16 +133,18 @@ public:
 		{
 			return m_exitState ;
 		}
-		finishedStatus( int i,state s,engines::ProcessExitState e ) :
+		finishedStatus( int i,state s,engines::ProcessExitState e,uint64_t uid = 0 ) :
 			m_index( i ),
 			m_state( s ),
-			m_exitState( std::move( e ) )
+			m_exitState( std::move( e ) ),
+			m_uid( uid )
 		{
 		}
 		finishedStatus( state s,engines::ProcessExitState e ) :
 			m_index( 0 ),
 			m_state( s ),
-			m_exitState( std::move( e ) )
+			m_exitState( std::move( e ) ),
+			m_uid( 0 )
 		{
 		}
 		finishedStatus()
@@ -142,6 +154,7 @@ public:
 		int m_index = 0 ;
 		state m_state = state::done ;
 		engines::ProcessExitState m_exitState ;
+		uint64_t m_uid = 0 ;
 	} ;
 	reportFinished()
 	{

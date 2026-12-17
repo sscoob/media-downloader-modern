@@ -11,11 +11,12 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QGridLayout>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QRegularExpression>
+#include <QScrollArea>
 #include <QShortcut>
 #include <QTimer>
 #include <QUrl>
@@ -31,142 +32,22 @@ namespace modern
 {
 double progressIn( const QString& text )
 {
-	static const QRegularExpression percent( "(\\d{1,3}(?:\\.\\d+)?)\\s*%" ) ;
-
-	const auto lines = text.split( '\n' ) ;
-	const int start = lines.size() > 1 ? 1 : 0 ;
-
-	double m = -1 ;
-
-	for( int i = start ; i < lines.size() ; i++ ){
-
-		const auto line = lines[ i ].trimmed() ;
-
-		if( line.startsWith( "[download] Destination:" ) ||
-		    line.startsWith( "Destination:" ) ||
-		    line.startsWith( "[Merger]" ) ||
-		    line.startsWith( "[ExtractAudio]" ) ||
-		    line.contains( "has already been downloaded" ) ){
-
-			continue ;
-		}
-
-		auto it = percent.globalMatch( line ) ;
-
-		while( it.hasNext() ){
-
-			m = qBound( 0.0,it.next().captured( 1 ).toDouble(),100.0 ) ;
-		}
-	}
-
-	return m ;
+	return parseProgressIn( text ) ;
 }
 
 QString webLink( const QString& text )
 {
-	auto m = text.trimmed() ;
-
-	auto matchedPair = []( QChar a,QChar b ){
-
-		return ( a == '<' && b == '>' ) ||
-		       ( a == '"' && b == '"' ) ||
-		       ( a == '\'' && b == '\'' ) ||
-		       ( a == '(' && b == ')' ) ||
-		       ( a == '[' && b == ']' ) ;
-	} ;
-
-	// Links copied from chats and documents often come wrapped in matched delimiters
-	while( m.size() > 1 && matchedPair( m.front(),m.back() ) ){
-
-		m = m.mid( 1,m.size() - 2 ).trimmed() ;
-	}
-
-	if( m.isEmpty() || m.contains( QRegularExpression( "\\s" ) ) ){
-
-		return {} ;
-	}
-
-	auto valid = []( const QString& candidate ){
-
-		QUrl url( candidate,QUrl::StrictMode ) ;
-
-		auto web = url.scheme() == "http" || url.scheme() == "https" ;
-
-		return web && url.isValid() && !url.host().isEmpty() ;
-	} ;
-
-	if( valid( m ) ){
-
-		return m ;
-	}
-
-	// Trailing sentence punctuation like comma or semicolon from pasted text
-	while( m.size() > 1 && QString( ",;." ).contains( m.back() ) ){
-
-		m.chop( 1 ) ;
-
-		if( valid( m ) ){
-
-			return m ;
-		}
-	}
-
-	return {} ;
+	return parseWebLink( text ) ;
 }
 
 QStringList webLinks( const QString& text )
 {
-	QStringList out ;
-	const auto tokens = text.split( QRegularExpression( "\\s+" ),Qt::SkipEmptyParts ) ;
-
-	for( const auto& tok : tokens ){
-
-		auto link = webLink( tok ) ;
-
-		if( !link.isEmpty() && !out.contains( link ) ){
-
-			out.append( link ) ;
-		}
-	}
-
-	return out ;
+	return parseWebLinks( text ) ;
 }
 
 bool isPlaylistLink( const QString& text )
 {
-	auto link = webLink( text ) ;
-
-	if( link.isEmpty() ){
-
-		return false ;
-	}
-
-	QUrl u( link ) ;
-	auto host = u.host().toLower() ;
-	auto path = u.path() ;
-	auto query = u.query() ;
-
-	auto isYouTube = host == "youtube.com" || host.endsWith( ".youtube.com" ) || host == "youtu.be" ;
-
-	if( isYouTube ){
-
-		if( path == "/playlist" || path.startsWith( "/playlist/" ) ){
-
-			return true ;
-		}
-
-		if( query.contains( "list=" ) && !query.contains( "v=" ) && !path.startsWith( "/watch" ) ){
-
-			return true ;
-		}
-
-		if( path.startsWith( "/@" ) || path.startsWith( "/channel/" ) || path.startsWith( "/c/" ) || path.startsWith( "/user/" ) ){
-
-			return true ;
-		}
-	}
-
-	return false ;
+	return parseIsPlaylistLink( text ) ;
 }
 
 namespace
@@ -178,6 +59,24 @@ namespace
 		{
 			this->setAttribute( Qt::WA_TransparentForMouseEvents ) ;
 			this->hide() ;
+
+			m_actionBtn = new QPushButton( this ) ;
+			setRole( m_actionBtn,Role::Ghost ) ;
+			m_actionBtn->setCursor( Qt::PointingHandCursor ) ;
+			m_actionBtn->setMinimumHeight( 26 ) ;
+			m_actionBtn->hide() ;
+
+			QObject::connect( m_actionBtn,&QPushButton::clicked,this,[ this ](){
+
+				if( m_action ){
+
+					auto fn = std::move( m_action ) ;
+					m_action = nullptr ;
+					fn() ;
+				}
+
+				m_fade->to( 0 ) ;
+			} ) ;
 
 			m_fade = new Ease( this,steady,[ this ](){
 
@@ -195,9 +94,16 @@ namespace
 
 			new Watch( host,{ QEvent::Resize },[ this ](){ this->place() ; } ) ;
 		}
-		void say( const QString& text )
+		void say( const QString& text,const QString& actionLabel = QString(),std::function< void() > action = {} )
 		{
 			m_text = text ;
+			m_action = std::move( action ) ;
+
+			const bool hasAction = !actionLabel.isEmpty() ;
+			this->setAttribute( Qt::WA_TransparentForMouseEvents,!hasAction ) ;
+
+			m_actionBtn->setText( actionLabel ) ;
+			m_actionBtn->setVisible( hasAction ) ;
 
 			auto f = this->font() ;
 
@@ -205,7 +111,7 @@ namespace
 
 			this->setFont( f ) ;
 
-			m_preferredWidth = QFontMetrics( f ).horizontalAdvance( text ) + 40 ;
+			m_preferredWidth = QFontMetrics( f ).horizontalAdvance( text ) + ( hasAction ? m_actionBtn->sizeHint().width() + 56 : 40 ) ;
 
 			this->place() ;
 			this->show() ;
@@ -213,7 +119,7 @@ namespace
 			this->update() ;
 
 			m_fade->to( 1 ) ;
-			m_timer.start( 2200 + 25 * static_cast< int >( text.size() ) ) ;
+			m_timer.start( ( hasAction ? 3600 : 2200 ) + 25 * static_cast< int >( text.size() ) ) ;
 		}
 	protected:
 		void paintEvent( QPaintEvent * ) override
@@ -232,9 +138,15 @@ namespace
 			p.drawRoundedRect( QRectF( this->rect() ).adjusted( 0.5,0.5,-0.5,-0.5 ),19,19 ) ;
 			p.setPen( t.window ) ;
 
-			auto text = this->fontMetrics().elidedText( m_text,Qt::ElideRight,this->width() - 32 ) ;
+			if( m_actionBtn->isVisible() ){
 
-			p.drawText( this->rect(),Qt::AlignCenter | Qt::TextSingleLine,text ) ;
+				auto r = this->rect().adjusted( 16,0,-( m_actionBtn->width() + 18 ),0 ) ;
+				auto text = this->fontMetrics().elidedText( m_text,Qt::ElideRight,qMax( 20,r.width() ) ) ;
+				p.drawText( r,Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,text ) ;
+			}else{
+				auto text = this->fontMetrics().elidedText( m_text,Qt::ElideRight,this->width() - 32 ) ;
+				p.drawText( this->rect(),Qt::AlignCenter | Qt::TextSingleLine,text ) ;
+			}
 		}
 	private:
 		void place()
@@ -244,9 +156,17 @@ namespace
 				this->resize( qMin( m_preferredWidth,qMax( 120,m_host->width() - 48 ) ),38 ) ;
 			}
 
+			if( m_actionBtn && m_actionBtn->isVisible() ){
+
+				const int btnW = qMax( 56,m_actionBtn->sizeHint().width() ) ;
+				m_actionBtn->setGeometry( this->width() - btnW - 8,( this->height() - 26 ) / 2,btnW,26 ) ;
+			}
+
 			this->move( ( m_host->width() - this->width() ) / 2,m_host->height() - this->height() - 28 ) ;
 		}
 		QWidget * m_host ;
+		QPushButton * m_actionBtn = nullptr ;
+		std::function< void() > m_action ;
 		Ease * m_fade ;
 		QTimer m_timer ;
 		QString m_text ;
@@ -258,9 +178,14 @@ namespace
 
 void toast( const QString& text )
 {
+	toast( text,QString(),{} ) ;
+}
+
+void toast( const QString& text,const QString& actionLabel,std::function< void() > action )
+{
 	if( g_toast ){
 
-		g_toast->say( text ) ;
+		g_toast->say( text,actionLabel,std::move( action ) ) ;
 	}
 }
 
@@ -408,6 +333,7 @@ QLineEdit * tableFilter( QTableWidget * t,int column,QWidget * parent )
 {
 	auto edit = new QLineEdit( parent ) ;
 
+	edit->setProperty( "modernSearch",true ) ;
 	edit->setPlaceholderText( QObject::tr( "Search this folder" ) ) ;
 	edit->setAccessibleName( QObject::tr( "Search this folder" ) ) ;
 	edit->setClearButtonEnabled( true ) ;
@@ -585,6 +511,7 @@ namespace
 		void update()
 		{
 			int count = 0 ;
+			int remaining = 0 ;
 			int known = 0 ;
 			double sum = 0 ;
 
@@ -605,9 +532,20 @@ namespace
 
 					auto item = t->item( i,1 ) ;
 
-					if( item && item->data( StateRole ).toString() == "Running" ){
+					if( !item ){
 
-						add( progressIn( item->text() ) ) ;
+						continue ;
+					}
+
+					const auto st = item->data( StateRole ).toString() ;
+
+					if( st == QLatin1String( "Running" ) ){
+
+						add( parseProgressIn( item->text() ) ) ;
+						remaining++ ;
+					}else if( st == QLatin1String( "Not Started" ) ){
+
+						remaining++ ;
 					}
 				}
 			}
@@ -615,6 +553,7 @@ namespace
 			if( g_basic.busy ){
 
 				add( g_basic.percent ) ;
+				remaining++ ;
 			}
 
 			auto busy = count > 0 ;
@@ -668,7 +607,14 @@ namespace
 				}
 
 				m_ownedTitle = true ;
-				m_window->setWindowTitle( QString::number( qRound( pct ) ) + QString::fromUtf8( "% \xe2\x80\x94 Media Downloader" ) ) ;
+				const auto pctInt = qRound( pct ) ;
+
+				if( remaining > 1 ){
+
+					m_window->setWindowTitle( QString::fromUtf8( "%1% (%2 left) \xe2\x80\x94 Media Downloader" ).arg( pctInt ).arg( remaining ) ) ;
+				}else{
+					m_window->setWindowTitle( QString::fromUtf8( "%1% \xe2\x80\x94 Media Downloader" ).arg( pctInt ) ) ;
+				}
 			}
 		}
 		QWidget * m_window ;
@@ -687,9 +633,10 @@ namespace
 		{
 			auto trigger = new QWidget( host ) ;
 
+			trigger->setMaximumWidth( 0 ) ;
 			trigger->hide() ;
 
-			auto dialog = overlay( host,trigger,500 ) ;
+			auto dialog = overlay( host,trigger,560 ) ;
 
 			auto m = new QVBoxLayout( dialog ) ;
 
@@ -702,19 +649,32 @@ namespace
 
 			m->addWidget( title ) ;
 
-			auto grid = new QGridLayout() ;
+			auto scroll = new QScrollArea( dialog ) ;
 
-			grid->setHorizontalSpacing( 18 ) ;
+			scroll->setWidgetResizable( true ) ;
+			scroll->setFrameShape( QFrame::NoFrame ) ;
+			scroll->setMaximumHeight( 360 ) ;
+
+			auto content = new QWidget( scroll ) ;
+			auto grid = new QGridLayout( content ) ;
+
+			grid->setContentsMargins( 0,0,4,0 ) ;
+			grid->setHorizontalSpacing( 16 ) ;
 			grid->setVerticalSpacing( 9 ) ;
 			grid->setColumnStretch( 1,1 ) ;
+			grid->setColumnStretch( 3,1 ) ;
 
 			const QList< QPair< QString,QString > > keys = {
 				{ "Ctrl+1 - 6",QObject::tr( "Go to a page" ) },
+				{ "Ctrl+K",QObject::tr( "Open command palette" ) },
 				{ "Ctrl+L",QObject::tr( "Go to the link box" ) },
 				{ "Ctrl+V",QObject::tr( "Paste a copied link, from anywhere" ) },
+				{ "Ctrl+Shift+V",QObject::tr( "Paste & start download" ) },
 				{ "Enter",QObject::tr( "Start the download" ) },
 				{ "Delete",QObject::tr( "Remove selected items" ) },
-				{ "Ctrl+F",QObject::tr( "Search the library" ) },
+				{ "Ctrl+F",QObject::tr( "Search this page" ) },
+				{ "Ctrl+H",QObject::tr( "Recent downloads" ) },
+				{ "Ctrl+O",QObject::tr( "Open download folder" ) },
 				{ "F2 / F5",QObject::tr( "Rename or refresh in library" ) },
 				{ "Ctrl+,",QObject::tr( "Open settings" ) },
 				{ "Ctrl+S",QObject::tr( "Save settings" ) },
@@ -722,28 +682,32 @@ namespace
 				{ "Alt+Left / Right",QObject::tr( "Back or forward between pages" ) },
 				{ "F1",QObject::tr( "Show this list" ) } } ;
 
+			const int half = ( keys.size() + 1 ) / 2 ;
+
 			for( int i = 0 ; i < keys.size() ; i++ ){
 
-				auto key = new QLabel( keys[ i ].first,dialog ) ;
+				const int rowIdx = i % half ;
+				const int colBase = ( i / half ) * 2 ;
+
+				auto key = new QLabel( keys[ i ].first,content ) ;
 
 				key->setProperty( "modern","key" ) ;
 				key->setAlignment( Qt::AlignCenter ) ;
 
-				auto what = new QLabel( keys[ i ].second,dialog ) ;
+				auto what = new QLabel( keys[ i ].second,content ) ;
 
 				what->setWordWrap( true ) ;
 
-				grid->addWidget( key,i,0 ) ;
-				grid->addWidget( what,i,1 ) ;
+				grid->addWidget( key,rowIdx,colBase ) ;
+				grid->addWidget( what,rowIdx,colBase + 1 ) ;
 			}
 
-			m->addLayout( grid ) ;
+			scroll->setWidget( content ) ;
+			m->addWidget( scroll ) ;
 
 			auto close = new QPushButton( QObject::tr( "Close" ),dialog ) ;
 
 			setRole( close,Role::Secondary ) ;
-
-			close->setObjectName( QStringLiteral( "modernShortcutSheetClose" ) ) ;
 
 			QObject::connect( close,&QPushButton::clicked,trigger,&QWidget::hide ) ;
 
@@ -756,7 +720,14 @@ namespace
 				if( !trigger->isHidden() ){
 
 					*prevFocus = QApplication::focusWidget() ;
-					close->setFocus( Qt::ShortcutFocusReason ) ;
+					QPointer< QPushButton > btn( close ) ;
+					QTimer::singleShot( 0,close,[ btn ](){
+
+						if( btn ){
+
+							btn->setFocus( Qt::ShortcutFocusReason ) ;
+						}
+					} ) ;
 				}else if( *prevFocus && ( *prevFocus )->isVisible() ){
 
 					( *prevFocus )->setFocus() ;
@@ -955,6 +926,137 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 
 			e->setFocus( Qt::ShortcutFocusReason ) ;
 			e->selectAll() ;
+		}
+	} ) ;
+
+	shortcut( QKeySequence( "Ctrl+H" ),[ window ](){
+
+		if( !hasActiveOverlay( window ) ){
+
+			openHistoryDrawer( window ) ;
+		}
+	} ) ;
+
+	// Avoid shortcut ambiguity with any per-tab Ctrl+F shortcut
+	for( auto sc : pages->findChildren< QShortcut * >() ){
+
+		if( sc->key() == QKeySequence( QKeySequence::Find ) ){
+
+			sc->setEnabled( false ) ;
+		}
+	}
+
+	shortcut( QKeySequence::Find,[ window,pages ](){
+
+		if( hasActiveOverlay( window ) ){
+
+			return ;
+		}
+
+		const int idx = pages->currentIndex() ;
+
+		if( idx == pageIndex( PageIndex::Download ) ){
+
+			return ;
+		}
+
+		auto page = pages->currentWidget() ;
+
+		if( !page ){
+
+			return ;
+		}
+
+		QLineEdit * target = nullptr ;
+
+		for( auto edit : page->findChildren< QLineEdit * >() ){
+
+			if( edit->property( "modernSearch" ).toBool() && edit->isVisible() && edit->isEnabled() ){
+
+				target = edit ;
+				break ;
+			}
+		}
+
+		if( !target && idx == pageIndex( PageIndex::Library ) ){
+
+			target = page->findChild< QLineEdit * >() ;
+		}
+
+		if( target && target->isVisible() && target->isEnabled() ){
+
+			target->setFocus( Qt::ShortcutFocusReason ) ;
+			target->selectAll() ;
+		}
+	} ) ;
+
+	shortcut( QKeySequence( "Ctrl+Shift+V" ),[ window,pages,links,adds ](){
+
+		if( hasActiveOverlay( window ) ){
+
+			return ;
+		}
+
+		const int i = pages->currentIndex() ;
+		const QString raw = QApplication::clipboard()->text() ;
+
+		if( i == 1 ){
+
+			const auto all = parseWebLinks( raw ) ;
+
+			if( all.isEmpty() ){
+
+				toast( QObject::tr( "Copy a link first" ) ) ;
+				return ;
+			}
+
+			auto e = links.value( 1 ) ;
+			auto add = adds.value( 1 ) ;
+
+			if( e && e->isVisible() && e->isEnabled() ){
+
+				e->setText( all.join( ' ' ) ) ;
+
+				if( add && add->isVisible() && add->isEnabled() ){
+
+					add->click() ;
+				}
+
+				toast( all.size() > 1 ? QObject::tr( "Added %1 links" ).arg( all.size() ) : QObject::tr( "Added to the list" ) ) ;
+			}
+
+			return ;
+		}
+
+		const QString link = parseWebLink( raw ) ;
+
+		if( link.isEmpty() ){
+
+			toast( QObject::tr( "Copy a link first" ) ) ;
+			return ;
+		}
+
+		const int targetIdx = ( i == 2 ) ? 2 : 0 ;
+
+		if( i != targetIdx ){
+
+			pages->setCurrentIndex( targetIdx ) ;
+		}
+
+		auto e = links.value( targetIdx ) ;
+
+		if( e && e->isVisible() && e->isEnabled() ){
+
+			e->setText( link ) ;
+			e->setFocus( Qt::ShortcutFocusReason ) ;
+
+			if( auto btn = adds.value( targetIdx ) ){
+
+				if( btn->isEnabled() && btn->isVisible() ){
+
+					btn->click() ;
+				}
+			}
 		}
 	} ) ;
 

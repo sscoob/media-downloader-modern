@@ -31,10 +31,33 @@
 
 #include <QFileDialog>
 #include <QFile>
+#include <QFileInfo>
 #include <QDesktopServices>
 #include <QClipboard>
+#include <QPointer>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QUrl>
+
+namespace
+{
+	void saveJsonArray( const QString& path,const QJsonArray& array )
+	{
+		QFileInfo( path ).dir().mkpath( "." ) ;
+
+		QSaveFile f( path ) ;
+
+		if( f.open( QIODevice::WriteOnly ) ){
+
+			const QByteArray data = QJsonDocument( array ).toJson( QJsonDocument::Indented ) ;
+
+			if( f.write( data ) == data.size() ){
+
+				f.commit() ;
+			}
+		}
+	}
+}
 
 configure::configure( const Context& ctx ) :
 	m_ctx( ctx ),
@@ -234,11 +257,14 @@ configure::configure( const Context& ctx ) :
 
 		if( index != -1 ){
 
-			themes t( themesFolderPath ) ;
+			auto name = m_ui.comboBoxConfigureDarkTheme->itemData( index ).toString() ;
 
-			if( index < t.typesUntranslated().size() ){
+			if( name.isEmpty() ){
 
-				const auto name = t.unTranslatedAt( index ) ;
+				name = themes( themesFolderPath ).unTranslatedAt( index ) ;
+			}
+
+			if( !name.isEmpty() ){
 
 				m_settings.setThemeName( name ) ;
 
@@ -285,15 +311,28 @@ configure::configure( const Context& ctx ) :
 
 			if( action == "Add" ){
 
-				m_tablePresetOptions.add( a,b,c ) ;
+				m_tablePresetOptions.add( String{ b },a,b,c ) ;
 				m_tablePresetOptions.selectLast() ;
 			}else{
 				auto row = m_tablePresetOptions.currentRow() ;
 
 				if( row != -1 ){
 
-					m_tablePresetOptions.replace( row,a,b,c ) ;
+					const auto& existingInternal = m_tablePresetOptions.stuffAt( row ).value() ;
+
+					QString internalName = b ;
+					QString displayName = b ;
+
+					if( !existingInternal.isEmpty() && b == m_editingPresetDisplayedName ){
+
+						internalName = existingInternal ;
+						displayName = configure::presetEntry( existingInternal,c,a ).uiNameTranslated ;
+					}
+
+					m_tablePresetOptions.replace( row,String{ internalName },a,displayName,c ) ;
 				}
+
+				m_editingPresetDisplayedName.clear() ;
 
 				m_ui.pbConfigureAddToPresetList->setObjectName( "Add" ) ;
 				m_ui.pbConfigureAddToPresetList->setText( tr( "Add" ) ) ;
@@ -492,6 +531,8 @@ configure::configure( const Context& ctx ) :
 				auto b = m_tablePresetOptions.item( row,1 ).text() ;
 				auto c = m_tablePresetOptions.item( row,2 ).text() ;
 
+				m_editingPresetDisplayedName = b ;
+
 				m_ui.lineEditConfigureWebsite->setText( a ) ;
 				m_ui.lineEditConfigureUiName->setText( b ) ;
 				m_ui.lineEditConfigurePresetOptions->setText( c ) ;
@@ -627,6 +668,8 @@ configure::configure( const Context& ctx ) :
 
 			this->confirmResetMakeVisible( true ) ;
 		}else{
+			m_editingPresetDisplayedName.clear() ;
+
 			m_ui.lineEditConfigureWebsite->clear() ;
 			m_ui.lineEditConfigureUiName->clear() ;
 			m_ui.lineEditConfigurePresetOptions->clear() ;
@@ -844,30 +887,35 @@ void configure::downloadExtension( const QString& name )
 	class woof
 	{
 	public:
-		woof( configure& p,const QString& name,int id ) :
+		woof( configure * p,const QString& name,int id ) :
 			m_parent( p ),m_name( name ),m_id( id )
 		{
 		}
 		void operator()( const utils::network::reply& reply )
 		{
+			if( !m_parent ){
+
+				return ;
+			}
+
 			if( reply.success() ){
 
-				m_parent.addEngine( reply.data(),m_name ) ;
+				m_parent->addEngine( reply.data(),m_name ) ;
 			}else{
 				auto mm = QObject::tr( "Download Failed" ) ;
 
 				mm += ": " + reply.errorString() ;
 
-				m_parent.m_ctx.logger().add( mm,m_id ) ;
+				m_parent->m_ctx.logger().add( mm,m_id ) ;
 			}
 		}
 	private:
-		configure& m_parent ;
+		QPointer< configure > m_parent ;
 		QString m_name ;
 		int m_id ;
 	} ;
 
-	m_ctx.network().get( url,woof( *this,name,id ) ) ;
+	m_ctx.network().get( url,woof( this,name,id ) ) ;
 }
 
 QString configure::setUrl( const QString& e )
@@ -948,6 +996,19 @@ void configure::retranslateUi()
 	QSignalBlocker block( m_ui.comboBoxConfigureDarkTheme ) ;
 
 	themes( m_engines.engineDirPaths().themePath() ).setComboBox( *m_ui.comboBoxConfigureDarkTheme,m_settings.themeName() ) ;
+
+	for( int i = 0 ; i < m_tablePresetOptions.rowCount() ; i++ ){
+
+		const auto& uiName = m_tablePresetOptions.stuffAt( i ).value() ;
+
+		if( !uiName.isEmpty() ){
+
+			const auto website = m_tablePresetOptions.item( i,0 ).text() ;
+			const auto options = m_tablePresetOptions.item( i,2 ).text() ;
+
+			m_tablePresetOptions.item( i,1 ).setText( configure::presetEntry( uiName,options,website ).uiNameTranslated ) ;
+		}
+	}
 }
 
 void configure::setUpdateMenu()
@@ -1191,6 +1252,7 @@ void configure::engineSetDefaultDownloadOptions( const engines::engine& engine )
 			if( it.opts() == ac->objectName() ){
 
 				m_downloadEngineDefaultOptions.setAsDefault( it.toJson() ) ;
+				m_downloadEngineDefaultOptions.save() ;
 
 				break ;
 			}
@@ -1341,6 +1403,12 @@ QMenu * configure::removeExtenion()
 
 void configure::updateExtensionsRemoveList()
 {
+	if( auto oldMenu = m_ui.pbConfigureRemoveAPlugin->menu() ){
+
+		m_ui.pbConfigureRemoveAPlugin->setMenu( nullptr ) ;
+		delete oldMenu ;
+	}
+
 	m_ui.pbConfigureRemoveAPlugin->setMenu( this->removeExtenion() ) ;
 }
 
@@ -1366,15 +1434,20 @@ void configure::addEngine( const QByteArray& d,const QString& n )
 		class woof : public networkAccess::report
 		{
 		public:
-			woof( const Context& ctx,const engines::engine& engine ) :
-				m_ctx( ctx ),m_engine( engine )
+			woof( configure * parent,const QString& engineName,bool supportingEngine ) :
+				m_parent( parent ),
+				m_engineName( engineName ),
+				m_supportingEngine( supportingEngine )
 			{
 			}
 			void done() override
 			{
-				if( m_success && !m_engine.supportingEngine() ){
+				if( m_parent && m_success && !m_supportingEngine ){
 
-					utility::setDefaultEngine( m_ctx,m_engine.name() ) ;
+					if( m_parent->m_ctx.Engines().getEngineByName( m_engineName ) ){
+
+						utility::setDefaultEngine( m_parent->m_ctx,m_engineName ) ;
+					}
 				}
 			}
 			void failed() override
@@ -1382,14 +1455,15 @@ void configure::addEngine( const QByteArray& d,const QString& n )
 				m_success = false ;
 			}
 		private:
-			const Context& m_ctx ;
-			const engines::engine& m_engine ;
+			QPointer< configure > m_parent ;
+			QString m_engineName ;
+			bool m_supportingEngine ;
 			bool m_success = true ;
 		} ;
 
 		auto tt = util::types::type_identity< woof >() ;
 
-		m_ctx.getVersionInfo().check( { eng,id },{ tt,m_ctx,eng },true ) ;
+		m_ctx.getVersionInfo().check( { eng,id },{ tt,this,eng.name(),eng.supportingEngine() },true ) ;
 	}
 }
 
@@ -1435,21 +1509,24 @@ void configure::saveOptions()
 
 	auto mm = m_ui.cbConfigureEngines->currentText() ;
 
-	auto e = m_ui.lineEditConfigureTextEncoding->text() ;
+	if( !mm.isEmpty() && mm != "deno" ){
 
-	m_settings.setTextEncoding( e,mm ) ;
+		auto e = m_ui.lineEditConfigureTextEncoding->text() ;
 
-	auto b = m_ui.lineEditConfigureCookieBrowserName->text() ;
+		m_settings.setTextEncoding( e,mm ) ;
 
-	if( m_ui.cbCookieSource->isChecked() ){
+		auto b = m_ui.lineEditConfigureCookieBrowserName->text() ;
 
-		m_settings.setCookieBrowserName( mm,b ) ;
+		if( m_ui.cbCookieSource->isChecked() ){
 
-		m_settings.setCookieTextFilePath( mm,"" ) ;
-	}else{
-		m_settings.setCookieTextFilePath( mm,b ) ;
+			m_settings.setCookieBrowserName( mm,b ) ;
 
-		m_settings.setCookieBrowserName( mm,"" ) ;
+			m_settings.setCookieTextFilePath( mm,"" ) ;
+		}else{
+			m_settings.setCookieTextFilePath( mm,b ) ;
+
+			m_settings.setCookieBrowserName( mm,"" ) ;
+		}
 	}
 
 	settings::proxySettings::Type type = settings::proxySettings::Type::none ;
@@ -1609,94 +1686,109 @@ void configure::exiting()
 {
 }
 
-void configure::enableAll()
+void configure::setUiEnabled( bool enabled )
 {
-	const auto& s = m_engines.getEngineByName( m_ui.cbConfigureEngines->currentText() ) ;
+	if( enabled ){
 
-	if( s ){
+		const auto& s = m_engines.getEngineByName( m_ui.cbConfigureEngines->currentText() ) ;
 
-		auto enable = !s->cookieArgument().isEmpty() ;
+		if( s ){
 
-		m_ui.lineEditConfigureCookieBrowserName->setEnabled( enable ) ;
-		m_ui.lineEditConfigureTextEncoding->setEnabled( s->supportsTextEnconding() ) ;
+			m_ui.lineEditConfigureCookieBrowserName->setEnabled( !s->cookieArgument().isEmpty() ) ;
+			m_ui.lineEditConfigureTextEncoding->setEnabled( s->supportsTextEnconding() ) ;
+		}
+	}else{
+		m_ui.lineEditConfigureCookieBrowserName->setEnabled( false ) ;
+		m_ui.lineEditConfigureTextEncoding->setEnabled( false ) ;
 	}
 
-	m_ui.rbUseManualProxy->setEnabled( true ) ;
-	m_ui.rbNoProxy->setEnabled( true ) ;
-	m_ui.rbUseSystemProxy->setEnabled( utility::platformIsWindows() ) ;
-	m_ui.rbGetFromEnv->setEnabled( true ) ;
-	m_ui.cbUseArchiveFile->setEnabled( true ) ;
+	const bool manualProxy = enabled && m_ui.rbUseManualProxy->isChecked() ;
 
-	m_ui.lineEditCustormProxyAddress->setEnabled( m_ui.rbUseManualProxy->isChecked() ) ;
-	m_ui.labelProxy->setEnabled( m_ui.rbUseManualProxy->isChecked() ) ;
+	m_ui.rbUseSystemProxy->setEnabled( enabled && utility::platformIsWindows() ) ;
+	m_ui.lineEditCustormProxyAddress->setEnabled( manualProxy ) ;
+	m_ui.labelProxy->setEnabled( manualProxy ) ;
+	m_ui.pbConfigureSetPathToCookieFile->setEnabled( enabled && !m_ui.cbCookieSource->isChecked() ) ;
+	m_ui.tableWidgetConfigurePresetOptions->setEnabled( enabled && m_ui.pbConfigureAddToPresetList->objectName() != "Edit" ) ;
 
-	m_ui.cbConfigureUseSystemSupportingEngine->setEnabled( true ) ;
-	m_ui.cbConfigureUseSystemEngine->setEnabled( true ) ;
+	QWidget * const widgets[] = {
+		m_ui.rbUseManualProxy,
+		m_ui.rbNoProxy,
+		m_ui.rbGetFromEnv,
+		m_ui.cbUseArchiveFile,
+		m_ui.cbConfigureUseSystemSupportingEngine,
+		m_ui.cbConfigureUseSystemEngine,
+		m_ui.labelConfigureOptionsToAdd,
+		m_ui.label_3,
+		m_ui.label_4,
+		m_ui.label_5,
+		m_ui.labelConfigureTextEncoding,
+		m_ui.pbOpenThemeFolder,
+		m_ui.pbOpenBinFolder,
+		m_ui.cbConfigureEnginesUrlManager,
+		m_ui.tableWidgetConfigureUrl,
+		m_ui.labelConfigureEngines_2,
+		m_ui.pbConfigureManageUrl,
+		m_ui.lineEditConfigureManageUrl,
+		m_ui.lineEditConfigureManageOptions,
+		m_ui.lineEditAddDefaultDownloadOption,
+		m_ui.tableWidgetEnginesDefaultOptions,
+		m_ui.pbAddDefaultDownloadOption,
+		m_ui.lineEditConfigurePresetOptions,
+		m_ui.lineEditConfigureUiName,
+		m_ui.labelConfugureUiName,
+		m_ui.labelConfigureOptionsPresetOptiions,
+		m_ui.pbConfigureAddToPresetList,
+		m_ui.pbConfigureEngineDefaultOptions,
+		m_ui.cbConfigureEngines,
+		m_ui.labelConfigureEngines,
+		m_ui.pbConfigureSave,
+		m_ui.lineEditConfigureMaximuConcurrentDownloads,
+		m_ui.comboBoxConfigureDarkTheme,
+		m_ui.pbConfigureUpdateExtensions,
+		m_ui.labelConfigureTheme,
+		m_ui.cbAutoSaveNotDownloadedMedia,
+		m_ui.cbConfigureLanguage,
+		m_ui.labelConfigureLanguage,
+		m_ui.lineEditConfigureDownloadPath,
+		m_ui.pbConfigureDownloadPath,
+		m_ui.pbConfigureSetPresetDefaults,
+		m_ui.labelConfigureDownloadPath,
+		m_ui.pbConfigureQuit,
+		m_ui.pbConfigureAddAPlugin,
+		m_ui.pbConfigureRemoveAPlugin,
+		m_ui.cbConfigureShowMetaDataInBatchDownloader,
+		m_ui.labelMaximumConcurrentDownloads,
+		m_ui.cbShowTrayIcon,
+		m_ui.lineEditConfigureWebsite,
+		m_ui.labelConfugureWebSite,
+		m_ui.cbAutoHideDownloadCompleted,
+		m_ui.labelActionsAtStartup,
+		m_ui.comboBoxActionsWhenStarting,
+		m_ui.cbCookieSource,
+		m_ui.labelPathToCookieFile,
+		m_ui.cbconfigureAutoDownload,
+		m_ui.cbConfigureNotifyWhenAllDownloadCompltes,
+		m_ui.cbConfigureNotifyWhenDownloadComplete,
+		m_ui.labelUIScale,
+		m_ui.labelUIScaleCurrentValue
+	} ;
 
-	m_ui.labelConfigureOptionsToAdd->setEnabled( true ) ;
-	m_ui.label_3->setEnabled( true ) ;
-	m_ui.label_4->setEnabled( true ) ;
-	m_ui.label_5->setEnabled( true ) ;
-	m_ui.labelConfigureTextEncoding->setEnabled( true ) ;
-	m_ui.pbOpenThemeFolder->setEnabled( true ) ;
-	m_ui.pbOpenBinFolder->setEnabled( true ) ;
-	m_ui.cbConfigureEnginesUrlManager->setEnabled( true ) ;
-	m_ui.tableWidgetConfigureUrl->setEnabled( true ) ;
-	m_ui.pbConfigureSetPathToCookieFile->setEnabled( !m_ui.cbCookieSource->isChecked() ) ;
-	m_ui.labelConfigureEngines_2->setEnabled( true ) ;
-	m_ui.pbConfigureManageUrl->setEnabled( true ) ;
-	m_ui.lineEditConfigureManageUrl->setEnabled( true ) ;
-	m_ui.lineEditConfigureManageOptions->setEnabled( true ) ;
-	m_ui.lineEditAddDefaultDownloadOption->setEnabled( true ) ;
-	m_ui.tableWidgetEnginesDefaultOptions->setEnabled( true ) ;
-	m_ui.pbAddDefaultDownloadOption->setEnabled( true ) ;
-	m_ui.tableWidgetConfigurePresetOptions->setEnabled( true ) ;
-	m_ui.lineEditConfigurePresetOptions->setEnabled( true ) ;
-	m_ui.lineEditConfigureUiName->setEnabled( true ) ;
-	m_ui.labelConfugureUiName->setEnabled( true ) ;
-	m_ui.labelConfigureOptionsPresetOptiions->setEnabled( true ) ;
-	m_ui.pbConfigureAddToPresetList->setEnabled( true ) ;
-	m_ui.pbConfigureEngineDefaultOptions->setEnabled( true ) ;
-	m_ui.cbConfigureEngines->setEnabled( true ) ;
-	m_ui.labelConfigureEngines->setEnabled( true ) ;
-	m_ui.pbConfigureSave->setEnabled( true ) ;
-	m_ui.lineEditConfigureMaximuConcurrentDownloads->setEnabled( true ) ;
-	m_ui.comboBoxConfigureDarkTheme->setEnabled( true ) ;
-	m_ui.pbConfigureUpdateExtensions->setEnabled( true ) ;
-	m_ui.labelConfigureTheme->setEnabled( true ) ;
-	m_ui.cbAutoSaveNotDownloadedMedia->setEnabled( true ) ;
-	m_ui.cbConfigureLanguage->setEnabled( true ) ;
-	m_ui.labelConfigureLanguage->setEnabled( true ) ;
-	m_ui.lineEditConfigureDownloadPath->setEnabled( true ) ;
-	m_ui.lineEditConfigureDownloadPath->setEnabled( true ) ;
-	m_ui.pbConfigureDownloadPath->setEnabled( true ) ;
-	m_ui.pbConfigureSetPresetDefaults->setEnabled( true ) ;
-	m_ui.labelConfigureDownloadPath->setEnabled( true ) ;
-	m_ui.pbConfigureQuit->setEnabled( true ) ;
-	m_ui.pbConfigureAddAPlugin->setEnabled( true ) ;
-	m_ui.pbConfigureRemoveAPlugin->setEnabled( true ) ;
-	m_ui.cbConfigureShowMetaDataInBatchDownloader->setEnabled( true ) ;
-	m_ui.labelMaximumConcurrentDownloads->setEnabled( true ) ;
-	m_ui.cbShowTrayIcon->setEnabled( true ) ;
-	m_ui.lineEditConfigureWebsite->setEnabled( true ) ;
-	m_ui.labelConfugureWebSite->setEnabled( true ) ;
-	m_ui.cbAutoHideDownloadCompleted->setEnabled( true ) ;
-	m_ui.labelActionsAtStartup->setEnabled( true ) ;
-	m_ui.comboBoxActionsWhenStarting->setEnabled( true ) ;
-	m_ui.cbCookieSource->setEnabled( true ) ;
-	m_ui.labelPathToCookieFile->setEnabled( true ) ;
-	m_ui.cbconfigureAutoDownload->setEnabled( true ) ;
-	m_ui.cbConfigureNotifyWhenAllDownloadCompltes->setEnabled( true ) ;
-	m_ui.cbConfigureNotifyWhenDownloadComplete->setEnabled( true ) ;
-	m_ui.labelUIScale->setEnabled( true ) ;
-	m_ui.labelUIScaleCurrentValue->setEnabled( true ) ;
+	for( QWidget * widget : widgets ){
+
+		widget->setEnabled( enabled ) ;
+	}
 
 	if( !m_scaleButtonPressed ){
 
-		m_ui.pbConfigureScaleDown->setEnabled( true ) ;
-		m_ui.pbConfigureScaleUp->setEnabled( true ) ;
-		m_ui.pbConfigureScaleReset->setEnabled( true ) ;
+		m_ui.pbConfigureScaleDown->setEnabled( enabled ) ;
+		m_ui.pbConfigureScaleUp->setEnabled( enabled ) ;
+		m_ui.pbConfigureScaleReset->setEnabled( enabled ) ;
 	}
+}
+
+void configure::enableAll()
+{
+	this->setUiEnabled( true ) ;
 }
 
 void configure::textAlignmentChanged( Qt::LayoutDirection z )
@@ -1724,82 +1816,7 @@ void configure::textAlignmentChanged( Qt::LayoutDirection z )
 
 void configure::disableAll()
 {
-	m_ui.cbConfigureUseSystemSupportingEngine->setEnabled( false ) ;
-	m_ui.cbConfigureUseSystemEngine->setEnabled( false ) ;
-	m_ui.rbUseManualProxy->setEnabled( false ) ;
-	m_ui.rbNoProxy->setEnabled( false ) ;
-	m_ui.cbUseArchiveFile->setEnabled( false ) ;
-	m_ui.rbUseSystemProxy->setEnabled( false ) ;
-	m_ui.rbGetFromEnv->setEnabled( false ) ;
-	m_ui.lineEditCustormProxyAddress->setEnabled( false ) ;
-	m_ui.labelProxy->setEnabled( false ) ;
-	m_ui.label_3->setEnabled( false ) ;
-	m_ui.label_4->setEnabled( false ) ;
-	m_ui.label_5->setEnabled( false ) ;
-	m_ui.labelConfigureOptionsToAdd->setEnabled( false ) ;
-	m_ui.lineEditConfigureTextEncoding->setEnabled( false ) ;
-	m_ui.labelConfigureTextEncoding->setEnabled( false ) ;
-	m_ui.pbOpenThemeFolder->setEnabled( false ) ;
-	m_ui.labelConfigureEngines_2->setEnabled( false ) ;
-	m_ui.cbConfigureEnginesUrlManager->setEnabled( false ) ;
-	m_ui.lineEditConfigureManageUrl->setEnabled( false ) ;
-	m_ui.tableWidgetConfigureUrl->setEnabled( false ) ;
-	m_ui.pbConfigureManageUrl->setEnabled( false ) ;
-	m_ui.pbOpenBinFolder->setEnabled( false ) ;
-	m_ui.pbConfigureSetPathToCookieFile->setEnabled( false ) ;
-	m_ui.cbCookieSource->setEnabled( false ) ;
-	m_ui.lineEditAddDefaultDownloadOption->setEnabled( false ) ;
-	m_ui.tableWidgetEnginesDefaultOptions->setEnabled( false ) ;
-	m_ui.cbShowTrayIcon->setEnabled( false ) ;
-	m_ui.pbAddDefaultDownloadOption->setEnabled( false ) ;
-	m_ui.lineEditConfigureManageOptions->setEnabled( false ) ;
-	m_ui.tableWidgetConfigurePresetOptions->setEnabled( false ) ;
-	m_ui.lineEditConfigurePresetOptions->setEnabled( false ) ;
-	m_ui.lineEditConfigureUiName->setEnabled( false ) ;
-	m_ui.labelConfugureUiName->setEnabled( false ) ;
-	m_ui.labelConfigureOptionsPresetOptiions->setEnabled( false ) ;
-	m_ui.pbConfigureAddToPresetList->setEnabled( false ) ;
-	m_ui.tableWidgetConfigurePresetOptions->setEnabled( false ) ;
-	m_ui.labelPathToCookieFile->setEnabled( false ) ;
-	m_ui.lineEditConfigureCookieBrowserName->setEnabled( false ) ;
-	m_ui.pbConfigureEngineDefaultOptions->setEnabled( false ) ;
-	m_ui.cbAutoSaveNotDownloadedMedia->setEnabled( false ) ;
-	m_ui.cbConfigureEngines->setEnabled( false ) ;
-	m_ui.labelConfigureEngines->setEnabled( false ) ;
-	m_ui.pbConfigureSave->setEnabled( false ) ;
-	m_ui.comboBoxConfigureDarkTheme->setEnabled( false ) ;
-	m_ui.pbConfigureUpdateExtensions->setEnabled( false ) ;
-	m_ui.labelConfigureTheme->setEnabled( false ) ;
-	m_ui.lineEditConfigureMaximuConcurrentDownloads->setEnabled( false ) ;
-	m_ui.labelMaximumConcurrentDownloads->setEnabled( false ) ;
-	m_ui.pbConfigureAddAPlugin->setEnabled( false ) ;
-	m_ui.pbConfigureRemoveAPlugin->setEnabled( false ) ;
-	m_ui.cbConfigureLanguage->setEnabled( false ) ;
-	m_ui.labelConfigureLanguage->setEnabled( false ) ;
-	m_ui.pbConfigureQuit->setEnabled( false ) ;
-	m_ui.lineEditConfigureDownloadPath->setEnabled( false ) ;
-	m_ui.lineEditConfigureDownloadPath->setEnabled( false ) ;
-	m_ui.pbConfigureDownloadPath->setEnabled( false ) ;
-	m_ui.pbConfigureSetPresetDefaults->setEnabled( false ) ;
-	m_ui.labelConfigureDownloadPath->setEnabled( false ) ;
-	m_ui.cbConfigureShowMetaDataInBatchDownloader->setEnabled( false ) ;
-	m_ui.lineEditConfigureWebsite->setEnabled( false ) ;
-	m_ui.labelConfugureWebSite->setEnabled( false ) ;
-	m_ui.cbAutoHideDownloadCompleted->setEnabled( false ) ;
-	m_ui.labelActionsAtStartup->setEnabled( false ) ;
-	m_ui.comboBoxActionsWhenStarting->setEnabled( false ) ;
-	m_ui.cbconfigureAutoDownload->setEnabled( false ) ;
-	m_ui.cbConfigureNotifyWhenAllDownloadCompltes->setEnabled( false ) ;
-	m_ui.cbConfigureNotifyWhenDownloadComplete->setEnabled( false ) ;
-	m_ui.labelUIScale->setEnabled( false ) ;
-	m_ui.labelUIScaleCurrentValue->setEnabled( false ) ;
-
-	if( !m_scaleButtonPressed ){
-
-		m_ui.pbConfigureScaleDown->setEnabled( false ) ;
-		m_ui.pbConfigureScaleUp->setEnabled( false ) ;
-		m_ui.pbConfigureScaleReset->setEnabled( false ) ;
-	}
+	this->setUiEnabled( false ) ;
 }
 
 configure::presetOptions::presetOptions( const Context& ctx,settings& ) :
@@ -1847,12 +1864,7 @@ configure::presetOptions::presetOptions( const Context& ctx,settings& ) :
 
 void configure::presetOptions::save()
 {
-	QFile f( m_path ) ;
-
-	if( f.open( QIODevice::WriteOnly | QIODevice::Truncate ) ){
-
-		f.write( QJsonDocument( m_array ).toJson( QJsonDocument::Indented ) ) ;
-	}
+	saveJsonArray( m_path,m_array ) ;
 }
 
 void configure::presetOptions::clear()
@@ -2058,12 +2070,7 @@ configure::downloadDefaultOptions::downloadDefaultOptions( const Context& ctx,co
 
 void configure::downloadDefaultOptions::save()
 {
-	QFile f( m_path ) ;
-
-	if( f.open( QIODevice::WriteOnly | QIODevice::Truncate ) ){
-
-		f.write( QJsonDocument( m_array ).toJson( QJsonDocument::Indented ) ) ;
-	}
+	saveJsonArray( m_path,m_array ) ;
 }
 
 void configure::setVisibilityEditConfigFeature( bool e )
@@ -2261,9 +2268,12 @@ configure::downloadDefaultOptions::urlType::urlType( const QString& u )
 
 		m_type = type::contain ;
 
-		m_url = u.mid( 1 ) ;
+		if( u.size() >= 2 ){
 
-		m_url = m_url.mid( 0,m_url.size() - 1 ) ;
+			m_url = u.mid( 1,u.size() - 2 ) ;
+		}else{
+			m_url.clear() ;
+		}
 	}else{
 		m_type = type::contain ;
 

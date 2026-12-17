@@ -334,7 +334,7 @@ public:
 	public:
 		metadata( const QJsonObject& obj ) :
 			m_url( obj.value( "browser_download_url" ).toString() ),
-			m_size( obj.value( "size" ).toInt() ),
+			m_size( util::jsonByteCount( obj.value( "size" ) ) ),
 			m_fileName( obj.value( "name" ).toString() ),
 			m_hash( obj.value( "digest" ).toString() ),
 			m_version( obj.value( "tag_name" ).toString() )
@@ -397,9 +397,13 @@ public:
 				}
 				cmd( const engines::engine::exeArgs& exeArgs,
 				     const QStringList& args ) :
-					m_args( exeArgs.exe() ),
-					m_exe( m_args.takeAt( 0 ) )
+					m_args( exeArgs.exe() )
 				{
+					if( !m_args.isEmpty() ){
+
+						m_exe = m_args.takeAt( 0 ) ;
+					}
+
 					m_args.append( exeArgs.args() ) ;
 					m_args.append( args ) ;
 				}
@@ -453,13 +457,23 @@ public:
 			}
 			void updateRealExe( const QString& e )
 			{
-				if( m_exe.at( 0 ) == m_realExe ){
+				if( !m_exe.isEmpty() ){
 
-					m_exe[ 0 ] = e ;
-					m_realExe  = e ;
-				}else{
-					m_realExe = e ;
+					if( m_exe.at( 0 ) == m_realExe ){
+
+						m_exe[ 0 ] = e ;
+					}else{
+						for( auto& it : m_exe ){
+
+							if( it == m_realExe ){
+
+								it = e ;
+							}
+						}
+					}
 				}
+
+				m_realExe = e ;
 			}
 		private:
 			QStringList m_exe ;
@@ -675,7 +689,7 @@ public:
 						return m_skipCondition ;
 					}
 				private:
-					const QByteArray& m_progress ;
+					QByteArray m_progress ;
 					filterOutPut::meetCondition m_meetCondition ;
 					filterOutPut::meetCondition m_skipCondition ;
 				} ;
@@ -1707,6 +1721,7 @@ public:
 		void setPermissions( const QString& ) const ;
 		QStringList toStringList( const QJsonValue&,bool = false ) const ;
 		QJsonObject getCmd( const QJsonObject&,const QString& ) ;
+		bool useSystemEngine() const ;
 
 		class cmd
 		{
@@ -2004,13 +2019,11 @@ public:
 			m_networkProxyString( e ),
 			m_networkProxy( this->toQNetworkProxy( m_networkProxyString ) )
 		{
-			this->setDefaultProxy() ;
 		}
 		proxySettings( const QNetworkProxy& e ) :
 			m_networkProxyString( this->toString( e ) ),
 			m_networkProxy( e )
 		{
-			this->setDefaultProxy() ;
 		}
 		const QString& networkProxyString() const
 		{

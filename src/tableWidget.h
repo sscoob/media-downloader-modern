@@ -33,6 +33,7 @@
 
 #include <vector>
 #include <array>
+#include <cstdint>
 
 class tableWidget
 {
@@ -56,40 +57,73 @@ public:
 	}
 	void setDownloadingOptions( const QString& s,int row )
 	{
-		this->item( row ).downloadingOptions = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).downloadingOptions = s ;
+		}
 	}
 	void setDownloadingOptionsUi( const QString& s,int row )
 	{
-		this->item( row ).downloadingOptionsUi = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).downloadingOptionsUi = s ;
+		}
 	}
 	void setEngineName( const QString& s,int row )
 	{
-		this->item( row ).engineName = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).engineName = s ;
+		}
 	}
 	void setSubTitle( const QString& s,int row )
 	{
-		this->item( row ).subtitle = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).subtitle = s ;
+		}
 	}
 	void setTimeInterval( const QString& s,int row )
 	{
-		this->item( row ).timeInterval = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).timeInterval = s ;
+		}
 	}
 	void setChapters( const QString& s,int row )
 	{
-		this->item( row ).chapters = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).chapters = s ;
+		}
 	}
 	void setSplitByChapters( bool s,int row )
 	{
-		this->item( row ).splitByChapters = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).splitByChapters = s ;
+		}
 	}
 	void setExtraDownloadOptions( const QString& s,int row )
 	{
-		this->item( row ).extraDownloadingOptions = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).extraDownloadingOptions = s ;
+		}
 	}
 	void setUiText( const QString& s,int row )
 	{
+		if( !this->validRow( row ) ){
+
+			return ;
+		}
+
 		this->item( row ).uiText = s ;
-		m_table.item( row,1 )->setText( s ) ;
+
+		if( auto it = m_table.item( row,1 ) ){
+
+			it->setText( s ) ;
+		}
 	}
 	void setRunningState( const QString& s,int row ) ;
 	void updateModernRoles( int row ) ;
@@ -132,7 +166,10 @@ public:
 	}
 	void setRunningRecursively( int row,bool s )
 	{
-		this->item( row ).runningRecursively = s ;
+		if( this->validRow( row ) ){
+
+			this->item( row ).runningRecursively = s ;
+		}
 	}
 	bool runningRecursively( int row ) const
 	{
@@ -174,7 +211,12 @@ public:
 	int nextAvailableEntryToDownload( int ) const ;
 	QByteArray mediaEntry( int row ) const
 	{
-		auto obj = this->entryAt( row ).uiJson ;
+		if( !this->validRow( row ) ){
+
+			return {} ;
+		}
+
+		auto obj = this->entryAt( static_cast< size_t >( row ) ).uiJson ;
 		obj.insert( "formats",this->mediaProperties( row ) ) ;
 		return QJsonDocument( obj ).toJson() ;
 	}
@@ -253,6 +295,7 @@ public:
 		bool runningRecursively = false ;
 		bool retriedShortName = false ;
 		int id = -1 ;
+		uint64_t uid = 0 ;
 	} ;
 	template< typename Function >
 	void forEach( Function function )
@@ -282,14 +325,49 @@ public:
 	{
 		return this->rowWithUrl( url ) == -1 ;
 	}
+	uint64_t uidAt( int row ) const
+	{
+		if( row < 0 || static_cast< size_t >( row ) >= m_items.size() ){
+
+			return 0 ;
+		}
+
+		return m_items[ static_cast< size_t >( row ) ].uid ;
+	}
+	int rowForUid( uint64_t uid ) const
+	{
+		if( uid == 0 ){
+
+			return -1 ;
+		}
+
+		for( size_t i = 0 ; i < m_items.size() ; i++ ){
+
+			if( m_items[ i ].uid == uid ){
+
+				return static_cast< int >( i ) ;
+			}
+		}
+
+		return -1 ;
+	}
 	const tableWidget::entry& entryAt( size_t s ) const
 	{
+		if( s >= m_items.size() ){
+
+			static const tableWidget::entry empty ;
+			return empty ;
+		}
+
 		return m_items[ s ] ;
 	}
 	void setRetryOutputTemplate( size_t s,const QString& m )
 	{
-		m_items[ s ].retryOutputTemplate = m ;
-		m_items[ s ].retriedShortName = true ;
+		if( s < m_items.size() ){
+
+			m_items[ s ].retryOutputTemplate = m ;
+			m_items[ s ].retriedShortName = true ;
+		}
 	}
 	bool retriedShortName( size_t s ) const
 	{
@@ -297,11 +375,17 @@ public:
 	}
 	void setConcurrentId( size_t s,int id )
 	{
-		m_items[ s ].id = id ;
+		if( s < m_items.size() ){
+
+			m_items[ s ].id = id ;
+		}
 	}
 	void setFileNames( size_t m,const std::vector< QByteArray >& s )
 	{
-		m_items[ m ].fileNames = s ;
+		if( m < m_items.size() ){
+
+			m_items[ m ].fileNames = s ;
+		}
 	}
 	enum class type{ DownloadOptions,
 			 DownloadExtendedOptions,
@@ -383,18 +467,36 @@ public:
 		QObject::connect( &m_table,m,std::move( c ) ) ;
 	}
 private:
+	bool validRow( int row ) const
+	{
+		return row >= 0 && static_cast< size_t >( row ) < m_items.size() ;
+	}
 	tableWidget::entry& item( int s )
 	{
+		if( !this->validRow( s ) ){
+
+			static tableWidget::entry empty ;
+			empty = tableWidget::entry() ;
+			return empty ;
+		}
+
 		return m_items[ static_cast< size_t >( s ) ] ;
 	}
 	const tableWidget::entry& item( int s ) const
 	{
+		if( !this->validRow( s ) ){
+
+			static const tableWidget::entry empty ;
+			return empty ;
+		}
+
 		return m_items[ static_cast< size_t >( s ) ] ;
 	}
 	QTableWidget& m_table ;
 	int m_init ;
 
 	std::vector< tableWidget::entry > m_items ;
+	uint64_t m_nextUid = 1 ;
 	Qt::Alignment m_textAlignment ;
 } ;
 
@@ -829,7 +931,7 @@ private:
 			}
 		private:
 			bool m_ascending ;
-			bool m_column ;
+			int m_column ;
 		} ;
 
 		auto stuff = std::move( m_stuff ) ;

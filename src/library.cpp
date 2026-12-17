@@ -20,10 +20,48 @@
 #include "library.h"
 #include "tableWidget.h"
 #include "mainwindow.h"
+#include "modern/theme.h"
+#include "modern/widgets.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QDir>
+#include <QFileInfo>
 #include <QPointer>
 #include <QShortcut>
+#include <QVariant>
+
+namespace
+{
+	bool pathsEqual( const QString& a,const QString& b )
+	{
+		const auto ca = QDir::cleanPath( a ) ;
+		const auto cb = QDir::cleanPath( b ) ;
+#ifdef Q_OS_WIN
+		return ca.compare( cb,Qt::CaseInsensitive ) == 0 ;
+#else
+		return ca == cb ;
+#endif
+	}
+
+	bool isWithinRoot( const QString& path,const QString& root )
+	{
+		const auto cp = QDir::cleanPath( path ) ;
+		const auto cr = QDir::cleanPath( root ) ;
+
+		if( pathsEqual( cp,cr ) ){
+
+			return true ;
+		}
+
+		const QString prefix = cr.endsWith( QLatin1Char( '/' ) ) ? cr : ( cr + QLatin1Char( '/' ) ) ;
+#ifdef Q_OS_WIN
+		return cp.startsWith( prefix,Qt::CaseInsensitive ) ;
+#else
+		return cp.startsWith( prefix ) ;
+#endif
+	}
+}
 
 library::library( const Context& ctx ) :
 	m_ctx( ctx ),
@@ -138,7 +176,10 @@ library::library( const Context& ctx ) :
 
 			m_currentPath = m_downloadFolder ;
 
+			this->updateNavButtons() ;
 			this->showContents( m_currentPath ) ;
+		}else{
+			this->updateNavButtons() ;
 		}
 	} ) ;
 
@@ -167,6 +208,7 @@ library::library( const Context& ctx ) :
 
 			m_currentPath = QDir( m_currentPath ).filePath( s ) ;
 
+			this->updateNavButtons() ;
 			this->showContents( m_currentPath ) ;
 		}else{
 			m_ctx.Engines().openUrls( QDir( m_currentPath ).filePath( s ) ) ;
@@ -205,6 +247,34 @@ library::library( const Context& ctx ) :
 			this->moveUp() ;
 		}
 	} ) ;
+
+	modern::onThemeChanged( this,[ this ](){
+
+		m_folderIcon = m_settings.getIcon( "folder" ).pixmap( 30,40 ) ;
+		m_videoIcon  = m_settings.getIcon( "video" ).pixmap( 30,40 ) ;
+
+		for( int row = 0 ; row < m_table.rowCount() ; row++ ){
+
+			auto * label = qobject_cast< QLabel * >( m_table.get().cellWidget( row,0 ) ) ;
+
+			if( label ){
+
+				if( m_table.stuffAt( row ) == directoryEntries::ICON::FOLDER ){
+
+					label->setPixmap( m_folderIcon ) ;
+				}else{
+					label->setPixmap( m_videoIcon ) ;
+				}
+			}
+		}
+	} ) ;
+}
+
+void library::updateNavButtons()
+{
+	const bool inSubfolder = !pathsEqual( m_currentPath,m_downloadFolder ) ;
+	m_ui.pbLibraryUp->setEnabled( inSubfolder ) ;
+	m_ui.pbLibraryHome->setEnabled( inSubfolder ) ;
 }
 
 void library::moveUp()
@@ -212,13 +282,14 @@ void library::moveUp()
 	const auto current = QDir::cleanPath( m_currentPath ) ;
 	const auto root = QDir::cleanPath( m_downloadFolder ) ;
 
-	if( current != root ){
+	if( !pathsEqual( current,root ) && isWithinRoot( current,root ) ){
 
 		QDir dir( current ) ;
 
-		if( dir.cdUp() ){
+		if( dir.cdUp() && isWithinRoot( dir.path(),root ) ){
 
 			m_currentPath = dir.path() ;
+			this->updateNavButtons() ;
 			this->showContents( m_currentPath ) ;
 		}
 	}
@@ -257,14 +328,15 @@ void library::tabEntered()
 
 	auto configured = QDir::fromNativeSeparators( m_settings.downloadFolder() ) ;
 
-	if( configured != m_downloadFolder ){
+	if( !pathsEqual( configured,m_downloadFolder ) ){
 
-		if( QDir::cleanPath( m_currentPath ) == QDir::cleanPath( m_downloadFolder ) ){
+		if( pathsEqual( m_currentPath,m_downloadFolder ) ){
 
 			m_currentPath = configured ;
 		}
 
 		m_downloadFolder = configured ;
+		this->updateNavButtons() ;
 	}
 
 	auto mtime = QFileInfo( m_currentPath ).lastModified() ;
@@ -296,6 +368,7 @@ void library::openSelected()
 
 		m_currentPath = QDir( m_currentPath ).filePath( s ) ;
 
+		this->updateNavButtons() ;
 		this->showContents( m_currentPath ) ;
 	}else{
 		m_ctx.Engines().openUrls( QDir( m_currentPath ).filePath( s ) ) ;
@@ -395,42 +468,74 @@ void library::deleteEntries( library::iter items )
 
 	auto row = items.next() ;
 
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return this->deleteEntries( items.move() ) ;
+	}
+
+	auto fullPath = QDir( m_currentPath ).filePath( m_table.item( row,1 ).text() ) ;
+
 	class meaw
 	{
 	public:
-		meaw( library& library,library::iter items,int row ) :
-			m_parent( library ),
+		meaw( library * lib,library::iter items,int row,QString path ) :
+			m_parent( lib ),
 			m_items( items.move() ),
 			m_row( row ),
-			m_path( this->path() )
+			m_path( std::move( path ) )
 		{
 		}
 		bool bg()
 		{
-			return m_parent.deletePath( m_path ) ;
+			std::atomic_bool keepGoing( true ) ;
+			QFileInfo mm( m_path ) ;
+
+#ifdef Q_OS_WIN
+			// On Windows, directory symlinks and NTFS junctions are directories and require RemoveDirectoryW
+			if( mm.isDir() ){
+
+				directoryManager::removeDirectory( m_path,keepGoing ) ;
+			}else{
+				QFile::remove( m_path ) ;
+			}
+#else
+			if( mm.isSymLink() ){
+
+				QFile::remove( m_path ) ;
+
+			}else if( mm.isDir() ){
+
+				directoryManager::removeDirectory( m_path,keepGoing ) ;
+			}else{
+				QFile::remove( m_path ) ;
+			}
+#endif
+			mm.refresh() ;
+
+			return mm.exists() ;
 		}
 		void fg( bool s )
 		{
-			if( !s ){
+			if( !m_parent ){
 
-				m_parent.m_table.removeRow( m_row ) ;
+				return ;
 			}
 
-			m_parent.deleteEntries( m_items.move() ) ;
+			if( !s ){
+
+				m_parent->m_table.removeRow( m_row ) ;
+			}
+
+			m_parent->deleteEntries( m_items.move() ) ;
 		}
 	private:
-		QString path() const
-		{
-			auto s = m_parent.m_table.item( m_row,1 ).text() ;
-			return m_parent.m_currentPath + "/" + s ;
-		}
-		library& m_parent ;
+		QPointer< library > m_parent ;
 		library::iter m_items ;
 		int m_row ;
 		QString m_path ;
 	} ;
 
-	utils::qthread::run( meaw( *this,items.move(),row ) ) ;
+	utils::qthread::run( meaw( this,items.move(),row,std::move( fullPath ) ) ) ;
 }
 
 void library::setRenameUiVisible( bool e )
@@ -513,25 +618,29 @@ void library::deleteAll()
 	class meaw
 	{
 	public:
-		meaw( library& library ) : m_parent( library )
+		meaw( library * lib,QString path ) :
+			m_parent( lib ),
+			m_path( std::move( path ) )
 		{
 		}
 		void bg()
 		{
-			const auto& a = m_parent.m_currentPath ;
-			auto& b = m_parent.m_continue ;
-
-			directoryManager::removeDirectoryContents( a,b ) ;
+			std::atomic_bool keepGoing( true ) ;
+			directoryManager::removeDirectoryContents( m_path,keepGoing ) ;
 		}
 		void fg()
 		{
-			m_parent.showContents( m_parent.m_currentPath ) ;
+			if( m_parent ){
+
+				m_parent->showContents( m_path ) ;
+			}
 		}
 	private:
-		library& m_parent ;
+		QPointer< library > m_parent ;
+		QString m_path ;
 	} ;
 
-	utils::qthread::run( meaw( *this ) ) ;
+	utils::qthread::run( meaw( this,m_currentPath ) ) ;
 }
 
 void library::enableAll()
@@ -539,10 +648,9 @@ void library::enableAll()
 	m_table.setEnabled( true ) ;
 	m_ui.pbLibraryQuit->setEnabled( true ) ;
 	m_ui.pbLibraryCancel->setEnabled( true ) ;
-	m_ui.pbLibraryHome->setEnabled( true ) ;
 	m_ui.pbLibraryDowloadFolder->setEnabled( true ) ;
 	m_ui.pbLibraryRefresh->setEnabled( true ) ;
-	m_ui.pbLibraryUp->setEnabled( true ) ;
+	this->updateNavButtons() ;
 }
 
 void library::disableAll()
@@ -580,6 +688,38 @@ void library::addItem( const directoryEntries::iter& s )
 	item.setText( s.value() ) ;
 	item.setTextAlignment( Qt::AlignCenter ) ;
 	item.setFont( m_ctx.mainWidget().font() ) ;
+
+	const bool isFolder = s.isFolder() ;
+
+	item.setData( modern::SizeRole,QVariant::fromValue( static_cast< qlonglong >( s.size() ) ) ) ;
+	item.setData( modern::DateRole,QVariant::fromValue( static_cast< qlonglong >( s.modifiedSecs() ) ) ) ;
+	item.setData( modern::IsFolderRole,isFolder ) ;
+
+	int mediaKind = 0 ;
+
+	if( isFolder ){
+
+		mediaKind = 3 ;
+	}else{
+		const auto ext = QFileInfo( s.value() ).suffix().toLower() ;
+
+		if( ext == QLatin1String( "mp4" ) || ext == QLatin1String( "mkv" ) ||
+		    ext == QLatin1String( "webm" ) || ext == QLatin1String( "mov" ) ||
+		    ext == QLatin1String( "avi" ) || ext == QLatin1String( "flv" ) ||
+		    ext == QLatin1String( "m4v" ) || ext == QLatin1String( "ts" ) ||
+		    ext == QLatin1String( "wmv" ) ){
+
+			mediaKind = 1 ;
+		}else if( ext == QLatin1String( "mp3" ) || ext == QLatin1String( "m4a" ) ||
+			  ext == QLatin1String( "opus" ) || ext == QLatin1String( "ogg" ) ||
+			  ext == QLatin1String( "flac" ) || ext == QLatin1String( "wav" ) ||
+			  ext == QLatin1String( "aac" ) || ext == QLatin1String( "wma" ) ){
+
+			mediaKind = 2 ;
+		}
+	}
+
+	item.setData( modern::MediaKindRole,mediaKind ) ;
 }
 
 void library::addEntrySlot( const directoryEntries::iter& s,quint64 gen )
@@ -615,6 +755,41 @@ void library::cxMenuRequested( QPoint )
 	QMenu m ;
 
 	auto hasMultipleSelections = this->hasMultipleSelections() ;
+
+	const auto fullPath = QDir( m_currentPath ).filePath( m_table.item( row,1 ).text() ) ;
+
+	auto openAc = m.addAction( tr( "Open" ) ) ;
+
+	openAc->setEnabled( !hasMultipleSelections ) ;
+
+	connect( openAc,&QAction::triggered,[ this ](){
+
+		this->openSelected() ;
+	} ) ;
+
+	auto revealAc = m.addAction( tr( "Show in Folder" ) ) ;
+
+	revealAc->setEnabled( !hasMultipleSelections ) ;
+
+	connect( revealAc,&QAction::triggered,[ fullPath ](){
+
+		modern::revealInExplorer( fullPath ) ;
+	} ) ;
+
+	auto copyAc = m.addAction( tr( "Copy Path" ) ) ;
+
+	copyAc->setEnabled( !hasMultipleSelections ) ;
+
+	connect( copyAc,&QAction::triggered,[ this,fullPath ](){
+
+		if( auto * cb = QApplication::clipboard() ){
+
+			cb->setText( QDir::toNativeSeparators( fullPath ) ) ;
+			modern::toast( tr( "Path copied" ) ) ;
+		}
+	} ) ;
+
+	m.addSeparator() ;
 
 	connect( m.addAction( tr( "Delete" ) ),&QAction::triggered,[ this,row,hasMultipleSelections ](){
 
@@ -724,16 +899,26 @@ void library::arrangeAndShow( quint64 gen )
 		return ;
 	}
 
+	m_lastLoadedPath = m_currentPath ;
+	m_lastFolderMtime = QFileInfo( m_currentPath ).lastModified() ;
+	m_totalBytes = m_directoryEntries.totalFileBytes() ;
+
 	if( m_settings.libraryArrangeAscending() ){
 
-		if( m_settings.libraryArrangeByDate() ){
+		if( m_settings.libraryArrangeBySize() ){
+
+			m_directoryEntries.sortBySizeAscending() ;
+		}else if( m_settings.libraryArrangeByDate() ){
 
 			m_directoryEntries.sortByDateAscending() ;
 		}else{
 			m_directoryEntries.sortByNameAscending() ;
 		}
 	}else{
-		if( m_settings.libraryArrangeByDate() ){
+		if( m_settings.libraryArrangeBySize() ){
+
+			m_directoryEntries.sortBySizeDescending() ;
+		}else if( m_settings.libraryArrangeByDate() ){
 
 			m_directoryEntries.sortByDateDescending() ;
 		}else{
@@ -772,11 +957,15 @@ void library::arrangeEntries( int )
 
 	Library::set_option( m,QObject::tr( "Arrange In Ascending Order" ),"Arrange In Ascending Order",a ) ;
 
-	a = m_settings.libraryArrangeByDate() ;
+	const bool bySize = m_settings.libraryArrangeBySize() ;
+	const bool byDate = !bySize && m_settings.libraryArrangeByDate() ;
+	const bool byName = !bySize && !byDate ;
 
-	Library::set_option( m,QObject::tr( "Arrange By Date" ),"Arrange By Date",a ) ;
+	Library::set_option( m,QObject::tr( "Arrange By Date" ),"Arrange By Date",byDate ) ;
 
-	Library::set_option( m,QObject::tr( "Arrange By Name" ),"Arrange By Name",!a ) ;
+	Library::set_option( m,QObject::tr( "Arrange By Name" ),"Arrange By Name",byName ) ;
+
+	Library::set_option( m,QObject::tr( "Arrange By Size" ),"Arrange By Size",bySize ) ;
 
 	QObject::connect( &m,&QMenu::triggered,[ this ]( QAction * ac ){
 
@@ -794,13 +983,18 @@ void library::arrangeEntries( int )
 
 		}else if( e == "Arrange By Date" ){
 
-			m_settings.setLibraryArrangeByDate( checked ) ;
+			m_settings.setLibraryArrangeByDate( true ) ;
+			m_settings.setLibraryArrangeBySize( false ) ;
 
 		}else if( e == "Arrange By Name" ){
 
-			auto m = m_settings.libraryArrangeByDate() ;
+			m_settings.setLibraryArrangeByDate( false ) ;
+			m_settings.setLibraryArrangeBySize( false ) ;
 
-			m_settings.setLibraryArrangeByDate( !m ) ;
+		}else if( e == "Arrange By Size" ){
+
+			m_settings.setLibraryArrangeBySize( true ) ;
+			m_settings.setLibraryArrangeByDate( false ) ;
 		}
 
 		this->disableAll() ;
@@ -815,6 +1009,78 @@ void library::arrangeEntries( int )
 	m.exec( QCursor::pos() ) ;
 }
 
+QString library::currentPath() const
+{
+	return m_currentPath ;
+}
+
+QString library::rootPath() const
+{
+	return m_downloadFolder ;
+}
+
+qint64 library::totalBytes() const
+{
+	return m_totalBytes ;
+}
+
+void library::navigateTo( const QString& path )
+{
+	const QFileInfo info( path ) ;
+
+	if( !info.exists() || !info.isDir() ){
+
+		return ;
+	}
+
+	m_currentPath = QDir::cleanPath( info.absoluteFilePath() ) ;
+	this->updateNavButtons() ;
+	this->showContents( m_currentPath ) ;
+}
+
+void library::setSortOptions( int mode,bool ascending,bool foldersFirst )
+{
+	m_settings.setLibraryShowFolderFirst( foldersFirst ) ;
+	m_settings.setLibraryArrangeAscending( ascending ) ;
+
+	if( mode == 2 ){
+
+		m_settings.setLibraryArrangeBySize( true ) ;
+		m_settings.setLibraryArrangeByDate( false ) ;
+	}else if( mode == 0 ){
+
+		m_settings.setLibraryArrangeBySize( false ) ;
+		m_settings.setLibraryArrangeByDate( true ) ;
+	}else{
+		m_settings.setLibraryArrangeBySize( false ) ;
+		m_settings.setLibraryArrangeByDate( false ) ;
+	}
+
+	this->disableAll() ;
+
+	m_ui.pbLibraryCancel->setEnabled( true ) ;
+
+	m_continue = true ;
+
+	this->arrangeAndShow( ++m_generation ) ;
+}
+
+void library::getSortOptions( int& mode,bool& ascending,bool& foldersFirst ) const
+{
+	foldersFirst = m_settings.libraryShowFolderFirst() ;
+	ascending    = m_settings.libraryArrangeAscending() ;
+
+	if( m_settings.libraryArrangeBySize() ){
+
+		mode = 2 ;
+	}else if( m_settings.libraryArrangeByDate() ){
+
+		mode = 0 ;
+	}else{
+		mode = 1 ;
+	}
+}
+
 void library::showContents( const QString& path )
 {
 	this->setRenameUiVisible( false ) ;
@@ -827,8 +1093,6 @@ void library::showContents( const QString& path )
 
 	m_continue = true ;
 	const auto gen = ++m_generation ;
-	m_lastLoadedPath = path ;
-	m_lastFolderMtime = QFileInfo( path ).lastModified() ;
 
 	class meaw
 	{

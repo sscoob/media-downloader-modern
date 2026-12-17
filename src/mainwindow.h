@@ -27,7 +27,6 @@
 #include <QString>
 #include <QStringList>
 #include <QMenu>
-#include <QShortcut>
 
 #include "tabmanager.h"
 #include "engines.h"
@@ -60,45 +59,11 @@ public:
 	~MainWindow() override ;
 private:
 	void showNotification( const QString&,const QString& ) ;
+	void restoreAndRaise() ;
+	bool confirmQuitIfRunning() ;
 	signals:
 	void processEventSignal( const QByteArray& ) ;
 private:
-	auto showTrayCounter()
-	{
-		class meaw
-		{
-		public:
-			meaw( MainWindow& parent ) : m_parent( parent )
-			{
-			}
-			bool operator()( int counter )
-			{
-				if( QSystemTrayIcon::isSystemTrayAvailable() ){
-
-					m_parent.m_trayIcon.show() ;
-
-					return true ;
-				}else{
-					if( counter == 5 ){
-						/*
-						 * We have waited for system tray to become
-						 * available and we can wait no longer, display
-						 * it and hope for the best.
-						 */
-						m_parent.m_trayIcon.show() ;
-
-						return true ;
-					}else{
-						return false ;
-					}
-				}
-			}
-		private:
-			MainWindow& m_parent ;
-		} ;
-
-		return meaw( *this ) ;
-	}
 	void processEventSlot( const QByteArray& ) ;
 
 	static void signalHandler( int ) ;
@@ -150,9 +115,7 @@ private:
 	utility::printOutPut m_printOutPut ;
 	tabManager m_tabManager ;
 	settings& m_settings ;
-	static MainWindow * m_mainWindow ;
 	bool m_showTrayIcon ;
-	QShortcut m_shortcut ;
 	void closeEvent( QCloseEvent * ) override ;
 };
 

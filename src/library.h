@@ -50,6 +50,12 @@ public:
 	void tabEntered() ;
 	void tabExited() ;
 	void textAlignmentChanged( Qt::LayoutDirection ) ;
+	QString currentPath() const ;
+	QString rootPath() const ;
+	qint64 totalBytes() const ;
+	void navigateTo( const QString& ) ;
+	void setSortOptions( int mode,bool ascending,bool foldersFirst ) ;
+	void getSortOptions( int& mode,bool& ascending,bool& foldersFirst ) const ;
 private:
 signals:
 	void addEntrySignal( const directoryEntries::iter&,quint64 ) ;
@@ -98,11 +104,13 @@ private:
 	void arrangeEntries( int ) ;
 	void showContents( const QString& ) ;
 	void moveUp() ;
+	void updateNavButtons() ;
 	void addItem( const directoryEntries::iter& ) ;
 	const Context& m_ctx ;
 	settings& m_settings ;
 	std::atomic_bool m_continue ;
 	quint64 m_generation = 0 ;
+	qint64 m_totalBytes = 0 ;
 	QString m_lastLoadedPath ;
 	QDateTime m_lastFolderMtime ;
 	Ui::MainWindow& m_ui ;

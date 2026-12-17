@@ -51,6 +51,7 @@ public:
 	void clipboardData( const QString& ) ;
 
 	QStringList enginesList() ;
+	QString lastDownloadedFile() const ;
 	basicdownloader& setAsActive() ;
 	basicdownloader& hideTableList() ;
 private:
@@ -74,6 +75,7 @@ private:
 	utility::downLoadOptions m_extraOptions ;
 	utility::Terminator m_terminator ;
 	QString m_retryOutputTemplate ;
+	QString m_lastDownloadedFile ;
 	bool m_retriedShortName = false ;
 
 	void run( const basicdownloader::engine& engine,

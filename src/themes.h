@@ -116,7 +116,8 @@ private:
 
 	std::vector< Pair > m_strings{ { "Platform Default",QObject::tr( "Platform Default" ) },
 				      { "Light",QObject::tr( "Light" ) },
-				      { "Dark",QObject::tr( "Dark" ) } } ;
+				      { "Dark",QObject::tr( "Dark" ) },
+				      { "Pure Dark",QObject::tr( "Pure Dark" ) } } ;
 } ;
 
 #endif

@@ -3,11 +3,15 @@
  *  MDM_SNAPSHOTS=<folder>: walks through the pages, saves a picture of each, then quits.
  */
 
+#include "constants.h"
+#include "extras.h"
+#include "textparse.h"
 #include "theme.h"
 #include "widgets.h"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QLineEdit>
@@ -35,6 +39,7 @@ void startSnapshots( QWidget * window )
 	}
 
 	QDir().mkpath( dir ) ;
+	QFile::remove( dir + "/checks.txt" ) ;
 
 	auto find = [ window ]( const char * name ){
 
@@ -157,11 +162,17 @@ void startSnapshots( QWidget * window )
 		auto f = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
 		check( "Ctrl+F ignored outside Library",!( f && f->parentWidget() == find( "tabLibrary" ) ) ) ;
 
-		// Verify wrapped URL unwrapping and playlist link detection
+		// Verify expanded playlist link detection, timestamp parsing, and byte size formatting
 		url->setText( "<https://www.youtube.com/playlist?list=PL123456>" ) ;
 		check( "Wrapped URL is unwrapped automatically",url->text() == "https://www.youtube.com/playlist?list=PL123456" ) ;
 		check( "Playlist URL is detected",isPlaylistLink( url->text() ) ) ;
+		check( "Watch URL with list param is playlist",isPlaylistLink( QStringLiteral( "https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL123456" ) ) ) ;
+		check( "SoundCloud sets URL is playlist",isPlaylistLink( QStringLiteral( "https://soundcloud.com/artist/sets/album" ) ) ) ;
 		check( "Single video URL is not playlist",!isPlaylistLink( "https://www.youtube.com/watch?v=aqz-KE-bpKQ" ) ) ;
+		check( "normalizeTimeStamp 90 -> 00:01:30",normalizeTimeStamp( QStringLiteral( "90" ) ) == QStringLiteral( "00:01:30" ) ) ;
+		check( "normalizeTimeStamp 1:05 -> 00:01:05",normalizeTimeStamp( QStringLiteral( "1:05" ) ) == QStringLiteral( "00:01:05" ) ) ;
+		check( "parseTimeStampSeconds 00:01:30 -> 90",parseTimeStampSeconds( QStringLiteral( "00:01:30" ) ) == 90 ) ;
+		check( "formatByteSize 1 MiB is non-empty",!formatByteSize( 1024 * 1024 ).isEmpty() ) ;
 		url->clear() ;
 
 		// Verify progressIn skips title percent
@@ -183,38 +194,91 @@ void startSnapshots( QWidget * window )
 		check( "Ctrl+V in a text box pastes there",e->text() == "https://example.com/third.mp4" ) ;
 		e->clear() ;
 	} ) ;
+	auto beforeBatch = std::make_shared< int >( 0 ) ;
+
 	add( [ = ](){ pages->setCurrentIndex( 1 ) ; } ) ;
 	add( [ = ](){
 
 		auto table = static_cast< QTableWidget * >( find( "tableWidgetBD" ) ) ;
 
 		table->setFocus() ;
-
-		auto before = table->rowCount() ;
-
+		*beforeBatch = table->rowCount() ;
 		key( Qt::Key_V,Qt::ControlModifier ) ;
-
-		QTimer::singleShot( 500,table,[ = ](){
-
-			check( "Ctrl+V outside a text box adds the link to Batch",table->rowCount() == before + 1 ) ;
-		} ) ;
 	} ) ;
 	add( [ = ](){
 
 		auto table = static_cast< QTableWidget * >( find( "tableWidgetBD" ) ) ;
-		auto beforeMulti = table->rowCount() ;
 
+		check( "Ctrl+V outside a text box adds the link to Batch",table->rowCount() == *beforeBatch + 1 ) ;
+
+		*beforeBatch = table->rowCount() ;
 		table->setFocus() ;
 		QApplication::clipboard()->setText( "https://example.com/multi1.mp4\nhttps://example.com/multi2.mp4" ) ;
 		key( Qt::Key_V,Qt::ControlModifier ) ;
-
-		QTimer::singleShot( 500,table,[ = ](){
-
-			check( "Multi-link Ctrl+V adds all links to Batch",table->rowCount() == beforeMulti + 2 ) ;
-		} ) ;
 	} ) ;
-	add( [ = ](){ shot( "12b-after-paste" ) ; pages->setCurrentIndex( 3 ) ; } ) ;
+	add( [ = ](){
+
+		auto table = static_cast< QTableWidget * >( find( "tableWidgetBD" ) ) ;
+
+		check( "Multi-link Ctrl+V adds all links to Batch",table->rowCount() == *beforeBatch + 2 ) ;
+	} ) ;
+	add( [ = ](){ shot( "12b-after-paste" ) ; } ) ;
 	add( [ = ](){ window->setFocus() ; key( Qt::Key_F,Qt::ControlModifier ) ; } ) ;
+	add( [ = ](){
+
+		auto e = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
+		auto table = static_cast< QTableWidget * >( find( "tableWidgetBD" ) ) ;
+
+		check( "Ctrl+F focuses Batch search",e && e->property( "modernSearch" ).toBool() ) ;
+
+		if( e && table ){
+
+			e->setText( "multi1" ) ;
+
+			int hiddenFlagged = 0 ;
+
+			for( int i = 0 ; i < table->rowCount() ; i++ ){
+
+				auto it1 = table->item( i,1 ) ;
+
+				if( table->isRowHidden( i ) && it1 && it1->data( FilterHiddenRole ).toBool() ){
+
+					hiddenFlagged++ ;
+				}
+			}
+
+			check( "Batch search sets FilterHiddenRole on hidden col 1 rows",hiddenFlagged >= 2 ) ;
+			e->clear() ;
+			check( "Clearing Batch search restores all rows",!table->isRowHidden( 0 ) ) ;
+		}
+
+		pages->setCurrentIndex( pageIndex( PageIndex::Settings ) ) ;
+	} ) ;
+	add( [ = ](){ window->setFocus() ; key( Qt::Key_F,Qt::ControlModifier ) ; } ) ;
+	add( [ = ](){
+
+		auto e = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
+
+		check( "Ctrl+F focuses Settings search",e && e->property( "modernSearch" ).toBool() ) ;
+		pages->setCurrentIndex( pageIndex( PageIndex::Library ) ) ;
+	} ) ;
+	add( [ = ](){
+		auto table = static_cast< QTableWidget * >( find( "tableWidgetLibrary" ) ) ;
+
+		if( table ){
+
+			table->setRowCount( 0 ) ;
+			table->insertRow( 0 ) ;
+			table->setItem( 0,0,new QTableWidgetItem( QString() ) ) ;
+			table->setItem( 0,1,new QTableWidgetItem( QStringLiteral( "demo-video.mp4" ) ) ) ;
+			table->insertRow( 1 ) ;
+			table->setItem( 1,0,new QTableWidgetItem( QString() ) ) ;
+			table->setItem( 1,1,new QTableWidgetItem( QStringLiteral( "demo-song.mp3" ) ) ) ;
+		}
+
+		window->setFocus() ;
+		key( Qt::Key_F,Qt::ControlModifier ) ;
+	} ) ;
 	add( [ = ](){
 
 		auto e = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
@@ -256,11 +320,84 @@ void startSnapshots( QWidget * window )
 	add( [ = ](){ window->resize( 1200,760 ) ; } ) ;
 	add( [ = ](){ shot( "13-wide" ) ; } ) ;
 	add( [ = ](){ window->resize( 780,600 ) ; } ) ;
-	add( [ = ](){ shot( "14-compact-download" ) ; } ) ;
+	add( [ = ](){
+		check( "Window minimum size fits 780x600",window->minimumWidth() <= 780 && window->minimumHeight() <= 600 ) ;
+		shot( "14-compact-download" ) ;
+	} ) ;
 	add( [ = ](){ pages->setCurrentIndex( 1 ) ; } ) ;
 	add( [ = ](){ shot( "15-compact-batch" ) ; } ) ;
+	add( [ = ](){ pages->setCurrentIndex( pageIndex( PageIndex::Playlist ) ) ; } ) ;
+	add( [ = ](){ shot( "15b-compact-playlist" ) ; } ) ;
 	add( [ = ](){ pages->setCurrentIndex( 3 ) ; } ) ;
 	add( [ = ](){ shot( "16-compact-library" ) ; } ) ;
+	add( [ = ](){ pages->setCurrentIndex( pageIndex( PageIndex::Settings ) ) ; } ) ;
+	add( [ = ](){ shot( "16b-compact-settings" ) ; } ) ;
+	add( [ = ](){ pages->setCurrentIndex( pageIndex( PageIndex::About ) ) ; } ) ;
+	add( [ = ](){ shot( "16c-compact-about" ) ; } ) ;
+
+	// Command Palette (Ctrl+K)
+	add( [ = ](){
+		pages->setCurrentIndex( pageIndex( PageIndex::Download ) ) ;
+		window->resize( 1200,760 ) ;
+	} ) ;
+	add( [ = ](){ openCommandPalette( window ) ; } ) ;
+	add( [ = ](){
+		check( "Command Palette opens overlay",hasActiveOverlay( window ) ) ;
+		shot( "17-command-palette" ) ;
+	} ) ;
+	add( [ = ](){ key( Qt::Key_Escape ) ; } ) ;
+	add( [ = ](){ check( "Esc closes Command Palette",!hasActiveOverlay( window ) ) ; } ) ;
+
+	// Recent Downloads Drawer (Ctrl+H)
+	add( [ = ](){
+		recordDownload( QStringLiteral( "Sample Video" ),
+				QStringLiteral( "https://example.com/sample.mp4" ),
+				QString(),
+				QStringLiteral( "yt-dlp" ),
+				1048576 ) ;
+		key( Qt::Key_H,Qt::ControlModifier ) ;
+	} ) ;
+	add( [ = ](){
+		check( "Recent Downloads drawer opens overlay",hasActiveOverlay( window ) ) ;
+		shot( "18-recent-history" ) ;
+	} ) ;
+	add( [ = ](){ key( Qt::Key_Escape ) ; } ) ;
+	add( [ = ](){ check( "Esc closes Recent Downloads drawer",!hasActiveOverlay( window ) ) ; } ) ;
+
+	// Live Theme Switch
+	auto initialThemeIndex = std::make_shared< int >( -1 ) ;
+	auto switchedToLight   = std::make_shared< bool >( false ) ;
+
+	add( [ = ](){
+		auto combo = window->findChild< QComboBox * >( "comboBoxConfigureDarkTheme" ) ;
+
+		if( combo ){
+
+			*initialThemeIndex = combo->currentIndex() ;
+
+			for( int i = 0 ; i < combo->count() ; i++ ){
+
+				if( combo->itemData( i ).toString().compare( QStringLiteral( "Light" ),Qt::CaseInsensitive ) == 0 ||
+				    combo->itemText( i ).compare( QStringLiteral( "Light" ),Qt::CaseInsensitive ) == 0 ){
+
+					combo->setCurrentIndex( i ) ;
+					*switchedToLight = true ;
+					break ;
+				}
+			}
+		}
+	} ) ;
+	add( [ = ](){
+		check( "Live theme switch to Light applied",*switchedToLight && !tokens().dark ) ;
+		shot( "19-light-download" ) ;
+
+		auto combo = window->findChild< QComboBox * >( "comboBoxConfigureDarkTheme" ) ;
+
+		if( combo && *initialThemeIndex >= 0 ){
+
+			combo->setCurrentIndex( *initialThemeIndex ) ;
+		}
+	} ) ;
 	add( [](){ QApplication::quit() ; } ) ;
 
 	auto index = std::make_shared< size_t >( 0 ) ;

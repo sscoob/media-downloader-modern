@@ -27,7 +27,6 @@
 #include "engines/wget.h"
 #include "engines/svtplay-dl.h"
 #include "engines/you-get.h"
-#include "engines/python.h"
 #include "engines/deno.h"
 #include "engines/quickjs_ng.h"
 #include "engines/getsauce.h"
@@ -46,6 +45,7 @@
 #include <QDesktopServices>
 #include <QNetworkProxyFactory>
 #include <QDir>
+#include <QUrl>
 
 #include <cstring>
 
@@ -215,6 +215,7 @@ void engines::setNetworkProxy( engines::proxySettings e,bool firstTime,networkAc
 	m_networkProxy = e.move() ;
 
 	n.setProxySettings( m_networkProxy.networkProxy() ) ;
+	m_networkProxy.setDefaultProxy() ;
 }
 
 void engines::openUrls( tableWidget& table,int row,const engines::engine& engine ) const
@@ -1052,7 +1053,7 @@ engines::engine::engine( Logger& logger,
 	m_splitLinesBy( this->toStringList( m_jsonObject.value( "SplitLinesBy" ) ) ),
 	m_removeText( this->toStringList( m_jsonObject.value( "RemoveText" ) ) ),
 	m_skiptLineWithText( this->toStringList( m_jsonObject.value( "SkipLineWithText" ) ) ),
-	m_defaultDownLoadCmdOptions( this->toStringList( m_jsonObject.value( "DefaultDownLoadCmdOptions" ),true ) ),
+	m_defaultDownLoadCmdOptions( this->toStringList( m_jsonObject.value( "DefaultDownLoadCmdOptions" ),false ) ),
 	m_defaultListCmdOptions( this->toStringList( m_jsonObject.value( "DefaultListCmdOptions" ) ) ),
 	m_defaultCommentsCmdOptions( this->toStringList( m_jsonObject.value( "DefaultCommentsCmdOptions" ) ) ),
 	m_defaultSubstitlesCmdOptions( this->toStringList( m_jsonObject.value( "DefaultSubstitlesCmdOptions" ) ) ),
@@ -1119,23 +1120,23 @@ QString engines::engine::updateCmdPath( Logger& logger,const QString& e ) const
 	return exe ;
 }
 
+bool engines::engine::useSystemEngine() const
+{
+	if( this->supportingEngine() ){
+
+		return m_parent.m_settings.useSystemSupportingEngine() ;
+	}else{
+		return m_parent.m_settings.useSystemEngine() ;
+	}
+}
+
 void engines::engine::parseMultipleCmdArgs( Logger& logger,
 					    const engines& engines,
 					    const engines::enginePaths&,
 					    int id )
 {
-	QString m ;
-
-	if( this->supportingEngine() ){
-
-		auto e = m_parent.m_settings.useSystemSupportingEngine() ;
-
-		m = engines.findExecutable( m_commandName,e ) ;
-	}else{
-		auto e = m_parent.m_settings.useSystemEngine() ;
-
-		m = engines.findExecutable( m_commandName,e ) ;
-	}
+	const auto useSystem = this->useSystemEngine() ;
+	auto m = engines.findExecutable( m_commandName,useSystem ) ;
 
 	if( m.isEmpty() ){
 
@@ -1153,29 +1154,28 @@ void engines::engine::parseMultipleCmdArgs( Logger& logger,
 
 		if( a && b && c ){
 
-			if( m.startsWith( m_exeFolderPath ) ){
+			auto normalizedM = QDir::cleanPath( QDir::fromNativeSeparators( m ) ) ;
+			auto normalizedFolder = QDir::cleanPath( QDir::fromNativeSeparators( m_exeFolderPath ) ) ;
+
+			if( !normalizedFolder.endsWith( '/' ) ){
+
+				normalizedFolder += '/' ;
+			}
+
+			auto cs = utility::platformIsWindows() ? Qt::CaseInsensitive : Qt::CaseSensitive ;
+
+			if( normalizedM.startsWith( normalizedFolder,cs ) ){
 				/*
 				 * backend found in internal bin folder
 				 */
 				m_exePath = m ;
 
-			}else if( this->supportingEngine() ){
+			}else if( useSystem ){
 
-				if( m_parent.m_settings.useSystemSupportingEngine() ){
-
-					m_downloadUrl.clear() ;
-					m_exePath = m ;
-				}else{
-					m_exePath = m_exeFolderPath + "/" + m_commandName ;
-				}
+				m_downloadUrl.clear() ;
+				m_exePath = m ;
 			}else{
-				if( m_parent.m_settings.useSystemEngine() ){
-
-					m_downloadUrl.clear() ;
-					m_exePath = m ;
-				}else{
-					m_exePath = m_exeFolderPath + "/" + m_commandName ;
-				}
+				m_exePath = m_exeFolderPath + "/" + m_commandName ;
 			}
 		}else{
 			/*
@@ -1218,7 +1218,7 @@ void engines::engine::parseMultipleCmdArgs( QStringList cmdNames,
 
 			if( it == m_commandName ){
 
-				auto m = engines.findExecutable( m_commandName ) ;
+				auto m = engines.findExecutable( m_commandName,this->useSystemEngine() ) ;
 
 				if( m.isEmpty() ){
 
@@ -1249,12 +1249,7 @@ void engines::engine::parseMultipleCmdArgs( QStringList cmdNames,
 			m_valid = false ;
 			logger.add( QObject::tr( "Failed to find python3 executable for backend \"%1\"" ).arg( m_name ),id ) ;
 		}else{
-			if( utility::platformIsWindows() ){
-
-				m_exePath = { m,subCmd,cmdNames } ;
-			}else{
-				m_exePath = { m,subCmd,cmdNames } ;
-			}
+			m_exePath = { m,subCmd,cmdNames } ;
 		}
 	}else{
 		auto m = engines.findExecutable( cmd ) ;
@@ -1304,7 +1299,12 @@ QString engines::engine::versionString( const QString& data ) const
 
 			auto m = c[ m_position ] ;
 
-			m.replace( ",","" ).replace( "v","" ) ;
+			m.replace( ",","" ) ;
+
+			if( m.startsWith( 'v' ) || m.startsWith( 'V' ) ){
+
+				m.remove( 0,1 ) ;
+			}
 
 			this->updateVersionString( m ) ;
 
@@ -1776,7 +1776,7 @@ engines::engine::baseEngine::DataFilter engines::engine::baseEngine::Filter( int
 
 engines::engine::baseEngine::removeFoldersStatus engines::engine::baseEngine::deleteEngineBinFolder( const QString& e )
 {
-	auto m = e + "/" + m_engine.name() ;
+	auto m = m_engine.name() == "ffmpeg" ? e + "/" + ffmpeg::folderName() : e + "/" + m_engine.name() ;
 
 	QDir dir( m ) ;
 
@@ -2025,12 +2025,7 @@ QString engines::engine::baseEngine::updateTextOnCompleteDownlod( const QString&
 {
 	Q_UNUSED( uiText )
 
-	if( f.success() ){
-
-		return engines::engine::baseEngine::updateTextOnCompleteDownlod( bkText,dopts,tabName,f ) ;
-	}else{
-		return engines::engine::baseEngine::updateTextOnCompleteDownlod( bkText,dopts,tabName,f ) ;
-	}
+	return engines::engine::baseEngine::updateTextOnCompleteDownlod( bkText,dopts,tabName,f ) ;
 }
 
 void engines::engine::baseEngine::sendCredentials( const QString&,QProcess& )
@@ -2086,13 +2081,15 @@ public:
 private:
 	utility::jsonDoc json( const QByteArray& data )
 	{
-		auto a = "0xdeadbeef>>MediaDownloaderEndMarker<<0xdeadbeef\n" ;
+		const QByteArray marker = "0xdeadbeef>>MediaDownloaderEndMarker<<0xdeadbeef" ;
 
-		if( data.endsWith( a ) ){
+		auto trimmed = data.trimmed() ;
 
-			auto m = QByteArray( data ).replace( a,"" ) ;
+		if( trimmed.endsWith( marker ) ){
 
-			return utility::jsonDoc( m ) ;
+			trimmed.chop( marker.size() ) ;
+
+			return utility::jsonDoc( trimmed ) ;
 		}else{
 			return utility::jsonDoc( data ) ;
 		}
@@ -2207,7 +2204,7 @@ private:
 
 			if( !this->skipLine( s ) ){
 
-				if( m_filterOutPut.meetCondition( m_locale,m_outPut,e ) ){
+				if( m_filterOutPut.meetCondition( m_locale,m_outPut,s ) ){
 
 					this->logProgress( s ) ;
 				}else{
@@ -2700,11 +2697,11 @@ int engines::engine::baseEngine::timer::toSeconds( const QString& e )
 
 	}else if( m.size() == 2 ){
 
-		return 3600 * _toNumber( m[ 0 ] ) + 60 * _toNumber( m[ 1 ] ) ;
+		return 60 * _toNumber( m[ 0 ] ) + _toNumber( m[ 1 ] ) ;
 
 	}else if( m.size() == 1 ){
 
-		return 3600 * _toNumber( m[ 0 ] ) ;
+		return _toNumber( m[ 0 ] ) ;
 	}else{
 		return 0 ;
 	}
@@ -2761,63 +2758,51 @@ QNetworkProxy engines::proxySettings::toQNetworkProxy( const QString& u ) const
 {
 	QNetworkProxy proxy ;
 
-	if( u.isEmpty() ){
+	const auto trimmed = u.trimmed() ;
+
+	if( trimmed.isEmpty() ){
 
 		proxy.setType( QNetworkProxy::NoProxy ) ;
 
 		return proxy ;
-	}else{
-		auto url = u ;
+	}
 
-		if( url.startsWith( "socks5" ) ){
+	const auto input = trimmed.contains( "://" ) ? trimmed : QStringLiteral( "http://" ) + trimmed ;
 
-			proxy.setType( QNetworkProxy::Socks5Proxy ) ;
-		}else{
-			proxy.setType( QNetworkProxy::HttpProxy ) ;
-		}
+	const auto url = QUrl::fromUserInput( input ) ;
 
-		auto e = url.indexOf( "://" ) ;
+	if( !url.isValid() || url.host().isEmpty() ){
 
-		if( e != -1 ){
-
-			url = url.mid( e + 3 ) ;
-		}
-
-		e = url.indexOf( '@' ) ;
-
-		if( e != -1 ){
-
-			auto credentials = url.mid( 0,e ) ;
-
-			auto ee = credentials.indexOf( ':' ) ;
-
-			if( ee != -1 ){
-
-				proxy.setUser( credentials.mid( 0,ee ) ) ;
-				proxy.setPassword( credentials.mid( ee + 1 ) ) ;
-			}
-
-			url = url.mid( e + 1 ) ;
-		}
-
-		e = url.indexOf( ':' ) ;
-
-		if( e != -1 ){
-
-			proxy.setPort( url.mid( e + 1 ).replace( "/","" ).toInt() ) ;
-
-			url = url.mid( 0,e ) ;
-		}
-
-		proxy.setHostName( url ) ;
-
-		if( proxy.hostName().isEmpty() ){
-
-			proxy.setType( QNetworkProxy::NoProxy ) ;
-		}
+		proxy.setType( QNetworkProxy::NoProxy ) ;
 
 		return proxy ;
 	}
+
+	if( url.scheme().startsWith( "socks5",Qt::CaseInsensitive ) ){
+
+		proxy.setType( QNetworkProxy::Socks5Proxy ) ;
+	}else{
+		proxy.setType( QNetworkProxy::HttpProxy ) ;
+	}
+
+	if( !url.userName().isEmpty() ){
+
+		proxy.setUser( url.userName() ) ;
+	}
+
+	if( !url.password().isEmpty() ){
+
+		proxy.setPassword( url.password() ) ;
+	}
+
+	if( url.port() != -1 ){
+
+		proxy.setPort( static_cast< quint16 >( url.port() ) ) ;
+	}
+
+	proxy.setHostName( url.host() ) ;
+
+	return proxy ;
 }
 
 void engines::proxySettings::setApplicationProxy( const QString& e ) const

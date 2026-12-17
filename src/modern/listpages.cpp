@@ -5,12 +5,21 @@
 
 #include "theme.h"
 #include "widgets.h"
+#include "textparse.h"
 
 #include "ui_mainwindow.h"
 
 #include <QApplication>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QItemSelectionModel>
 #include <QKeyEvent>
+#include <QLineEdit>
+#include <QPointer>
+#include <QPushButton>
 #include <QShortcut>
+#include <QStyle>
 
 namespace modern
 {
@@ -80,9 +89,395 @@ namespace
 			}
 		} ) ;
 	}
+
+	struct ListBarConfig
+	{
+		int firstItemRow = 0 ;
+		QCheckBox * monitorClipboard = nullptr ;
+		std::function< void() > importList ;
+		std::function< void() > exportList ;
+		std::function< void() > downloadSelected ;
+	} ;
+
+	class EmptyBatchViewportFilter : public QObject
+	{
+	public:
+		EmptyBatchViewportFilter( QTableWidget * table,QAbstractButton * pasteBtn,std::function< void() > importList ) :
+			QObject( table->viewport() ),
+			m_table( table ),
+			m_pasteBtn( pasteBtn ),
+			m_importList( std::move( importList ) )
+		{
+			table->viewport()->installEventFilter( this ) ;
+		}
+		bool eventFilter( QObject *,QEvent * e ) override
+		{
+			if( e->type() == QEvent::MouseButtonDblClick && m_table && m_table->rowCount() == 0 ){
+
+				const auto clip = QApplication::clipboard() ;
+				const QString text = clip ? clip->text() : QString() ;
+
+				if( !parseWebLinks( text ).isEmpty() ){
+
+					if( m_pasteBtn && m_pasteBtn->isEnabled() ){
+
+						m_pasteBtn->click() ;
+					}
+
+				}else if( m_importList ){
+
+					m_importList() ;
+				}
+
+				return true ;
+			}
+
+			return false ;
+		}
+	private:
+		QPointer< QTableWidget > m_table ;
+		QPointer< QAbstractButton > m_pasteBtn ;
+		std::function< void() > m_importList ;
+	} ;
+
+	enum class FilterStatus
+	{
+		All = 0,
+		Active = 1,
+		Failed = 2,
+		Done = 3
+	} ;
+
+	QWidget * buildListToolbar( QWidget * page,QTableWidget * table,const ListBarConfig& cfg )
+	{
+		auto bar = new QWidget( page ) ;
+		auto layout = new QHBoxLayout( bar ) ;
+
+		layout->setContentsMargins( 0,2,0,2 ) ;
+		layout->setSpacing( 8 ) ;
+
+		auto filterGroup = new QWidget( bar ) ;
+		auto filterLayout = new QHBoxLayout( filterGroup ) ;
+
+		filterLayout->setContentsMargins( 0,0,0,0 ) ;
+		filterLayout->setSpacing( 6 ) ;
+
+		auto search = new QLineEdit( filterGroup ) ;
+
+		search->setPlaceholderText( QObject::tr( "Search list" ) ) ;
+		search->setClearButtonEnabled( true ) ;
+		search->setProperty( "modernSearch",true ) ;
+		search->setMinimumWidth( 160 ) ;
+		search->setMaximumWidth( 260 ) ;
+
+		auto esc = new QShortcut( QKeySequence( Qt::Key_Escape ),search ) ;
+		esc->setContext( Qt::WidgetShortcut ) ;
+		QObject::connect( esc,&QShortcut::activated,search,[ search ](){ search->clear() ; } ) ;
+
+		filterLayout->addWidget( search ) ;
+
+		auto statusGroup = new QButtonGroup( filterGroup ) ;
+		statusGroup->setExclusive( true ) ;
+
+		auto makeChip = [ & ]( const QString& label,FilterStatus id,bool checked ){
+
+			auto b = new QPushButton( label,filterGroup ) ;
+
+			b->setCheckable( true ) ;
+			b->setChecked( checked ) ;
+			b->setProperty( prop::modern,"chip" ) ;
+			b->setCursor( Qt::PointingHandCursor ) ;
+			statusGroup->addButton( b,static_cast< int >( id ) ) ;
+			filterLayout->addWidget( b ) ;
+
+			return b ;
+		} ;
+
+		makeChip( QObject::tr( "All" ),FilterStatus::All,true ) ;
+		makeChip( QObject::tr( "Active" ),FilterStatus::Active,false ) ;
+		makeChip( QObject::tr( "Failed" ),FilterStatus::Failed,false ) ;
+		makeChip( QObject::tr( "Done" ),FilterStatus::Done,false ) ;
+
+		layout->addWidget( filterGroup ) ;
+		layout->addStretch( 1 ) ;
+
+		QPushButton * downloadSelBtn = nullptr ;
+
+		if( cfg.downloadSelected ){
+
+			downloadSelBtn = new QPushButton( QObject::tr( "Download selected" ),bar ) ;
+			setRole( downloadSelBtn,Role::Ghost,"download" ) ;
+			downloadSelBtn->hide() ;
+
+			auto fn = cfg.downloadSelected ;
+			QObject::connect( downloadSelBtn,&QPushButton::clicked,bar,[ fn ](){ fn() ; } ) ;
+			layout->addWidget( downloadSelBtn ) ;
+		}
+
+		QPushButton * autoCatchBtn = nullptr ;
+
+		if( cfg.monitorClipboard ){
+
+			autoCatchBtn = new QPushButton( QObject::tr( "Auto-catch" ),bar ) ;
+			autoCatchBtn->setCheckable( true ) ;
+			autoCatchBtn->setProperty( prop::modern,"chip" ) ;
+			autoCatchBtn->setCursor( Qt::PointingHandCursor ) ;
+			autoCatchBtn->setToolTip( QObject::tr( "Automatically add copied links to Batch" ) ) ;
+			setRole( autoCatchBtn,Role::Ghost,"clipboard-paste" ) ;
+
+			QPointer< QCheckBox > cbPtr( cfg.monitorClipboard ) ;
+			QPointer< QPushButton > btnPtr( autoCatchBtn ) ;
+
+			auto syncBadge = [ btnPtr ]( bool checked ){
+
+				if( !btnPtr ){
+
+					return ;
+				}
+
+				btnPtr->setProperty( prop::badge,checked ) ;
+				btnPtr->style()->unpolish( btnPtr ) ;
+				btnPtr->style()->polish( btnPtr ) ;
+			} ;
+
+			autoCatchBtn->setChecked( cfg.monitorClipboard->isChecked() ) ;
+			syncBadge( cfg.monitorClipboard->isChecked() ) ;
+
+			QObject::connect( autoCatchBtn,&QPushButton::toggled,bar,[ cbPtr,syncBadge ]( bool checked ){
+
+				if( cbPtr && cbPtr->isChecked() != checked ){
+
+					cbPtr->setChecked( checked ) ;
+				}
+
+				syncBadge( checked ) ;
+			} ) ;
+
+			QObject::connect( cfg.monitorClipboard,&QCheckBox::toggled,bar,[ btnPtr,syncBadge ]( bool checked ){
+
+				if( btnPtr && btnPtr->isChecked() != checked ){
+
+					btnPtr->setChecked( checked ) ;
+				}
+
+				syncBadge( checked ) ;
+			} ) ;
+
+			layout->addWidget( autoCatchBtn ) ;
+		}
+
+		if( cfg.importList ){
+
+			auto importBtn = new QPushButton( QObject::tr( "Import" ),bar ) ;
+			setRole( importBtn,Role::Ghost,"upload" ) ;
+
+			auto fn = cfg.importList ;
+			QObject::connect( importBtn,&QPushButton::clicked,bar,[ fn ](){ fn() ; } ) ;
+			layout->addWidget( importBtn ) ;
+		}
+
+		QPushButton * exportBtn = nullptr ;
+
+		if( cfg.exportList ){
+
+			exportBtn = new QPushButton( QObject::tr( "Export" ),bar ) ;
+			setRole( exportBtn,Role::Ghost,"save" ) ;
+
+			auto fn = cfg.exportList ;
+			QObject::connect( exportBtn,&QPushButton::clicked,bar,[ fn ](){ fn() ; } ) ;
+			layout->addWidget( exportBtn ) ;
+		}
+
+		QPointer< QTableWidget > tablePtr( table ) ;
+		QPointer< QWidget > filterGroupPtr( filterGroup ) ;
+		QPointer< QLineEdit > searchPtr( search ) ;
+		QPointer< QButtonGroup > statusGroupPtr( statusGroup ) ;
+		QPointer< QPushButton > exportPtr( exportBtn ) ;
+		QPointer< QPushButton > downloadSelPtr( downloadSelBtn ) ;
+		const int firstItemRow = cfg.firstItemRow ;
+
+		auto updateSelectedBtn = [ tablePtr,downloadSelPtr,firstItemRow ](){
+
+			if( !tablePtr || !downloadSelPtr ){
+
+				return ;
+			}
+
+			int count = 0 ;
+			auto sel = tablePtr->selectionModel() ;
+			auto model = tablePtr->model() ;
+
+			if( sel && model ){
+
+				const int rows = tablePtr->rowCount() ;
+
+				for( int i = firstItemRow ; i < rows ; i++ ){
+
+					if( !tablePtr->isRowHidden( i ) &&
+					    ( sel->isRowSelected( i,QModelIndex() ) || sel->isSelected( model->index( i,1 ) ) ) ){
+
+						count++ ;
+					}
+				}
+			}
+
+			downloadSelPtr->setVisible( count >= 2 ) ;
+		} ;
+
+		auto applyFilter = [ tablePtr,filterGroupPtr,searchPtr,statusGroupPtr,exportPtr,updateSelectedBtn,firstItemRow ](){
+
+			if( !tablePtr || !filterGroupPtr || !searchPtr || !statusGroupPtr ){
+
+				return ;
+			}
+
+			const int rows = tablePtr->rowCount() ;
+			const bool hasItems = rows > firstItemRow ;
+
+			filterGroupPtr->setVisible( hasItems ) ;
+
+			if( exportPtr ){
+
+				exportPtr->setEnabled( hasItems ) ;
+			}
+
+			const QString query = searchPtr->text().trimmed() ;
+			const auto status = static_cast< FilterStatus >( statusGroupPtr->checkedId() ) ;
+			auto sel = tablePtr->selectionModel() ;
+			auto model = tablePtr->model() ;
+
+			for( int i = firstItemRow ; i < rows ; i++ ){
+
+				auto item0 = tablePtr->item( i,0 ) ;
+				auto item1 = tablePtr->item( i,1 ) ;
+				auto filterItem = item1 ? item1 : item0 ;
+
+				bool matchesSearch = true ;
+
+				if( !query.isEmpty() ){
+
+					const bool inCol1 = item1 && item1->text().contains( query,Qt::CaseInsensitive ) ;
+					const bool inTitle = ( item0 && item0->data( TitleRole ).toString().contains( query,Qt::CaseInsensitive ) ) ||
+							     ( item1 && item1->data( TitleRole ).toString().contains( query,Qt::CaseInsensitive ) ) ;
+					const bool inUrl = ( item0 && item0->data( UrlRole ).toString().contains( query,Qt::CaseInsensitive ) ) ||
+							   ( item1 && item1->data( UrlRole ).toString().contains( query,Qt::CaseInsensitive ) ) ;
+
+					matchesSearch = inCol1 || inTitle || inUrl ;
+				}
+
+				bool matchesStatus = true ;
+
+				if( status != FilterStatus::All ){
+
+					const QString stateStr = item1 ? item1->data( StateRole ).toString()
+								       : ( item0 ? item0->data( StateRole ).toString() : QString() ) ;
+					const RowState st = rowStateFromString( stateStr ) ;
+
+					if( status == FilterStatus::Active ){
+
+						matchesStatus = ( st == RowState::Running || st == RowState::NotStarted ) ;
+
+					}else if( status == FilterStatus::Failed ){
+
+						matchesStatus = ( st == RowState::Failed || st == RowState::Cancelled ) ;
+
+					}else if( status == FilterStatus::Done ){
+
+						matchesStatus = ( st == RowState::Succeeded ) ;
+					}
+				}
+
+				const bool shouldHide = !( matchesSearch && matchesStatus ) ;
+				const bool wasFilterHidden = filterItem && filterItem->data( FilterHiddenRole ).toBool() ;
+
+				if( shouldHide ){
+
+					if( filterItem && !wasFilterHidden ){
+
+						filterItem->setData( FilterHiddenRole,true ) ;
+					}
+
+					if( !tablePtr->isRowHidden( i ) ){
+
+						tablePtr->setRowHidden( i,true ) ;
+					}
+
+					if( sel && model ){
+
+						sel->select( model->index( i,0 ),QItemSelectionModel::Deselect | QItemSelectionModel::Rows ) ;
+					}
+
+				}else if( wasFilterHidden ){
+
+					filterItem->setData( FilterHiddenRole,false ) ;
+
+					if( tablePtr->isRowHidden( i ) ){
+
+						tablePtr->setRowHidden( i,false ) ;
+					}
+				}
+			}
+
+			updateSelectedBtn() ;
+		} ;
+
+		QObject::connect( search,&QLineEdit::textChanged,bar,applyFilter ) ;
+
+		for( auto btn : statusGroup->buttons() ){
+
+			QObject::connect( btn,&QAbstractButton::clicked,bar,applyFilter ) ;
+		}
+
+		if( table->selectionModel() ){
+
+			QObject::connect( table->selectionModel(),&QItemSelectionModel::selectionChanged,bar,updateSelectedBtn ) ;
+		}
+
+		auto deferredApply = later( bar,40,applyFilter ) ;
+		onTableChange( table,bar,deferredApply ) ;
+
+		applyFilter() ;
+
+		return bar ;
+	}
+
+	void bindTimeNormalize( QLineEdit * edit )
+	{
+		if( !edit ){
+
+			return ;
+		}
+
+		QPointer< QLineEdit > ptr( edit ) ;
+
+		QObject::connect( edit,&QLineEdit::editingFinished,edit,[ ptr ](){
+
+			if( !ptr ){
+
+				return ;
+			}
+
+			bool ok = false ;
+			const QString norm = normalizeTimeStamp( ptr->text(),&ok ) ;
+
+			if( ok && norm != ptr->text() ){
+
+				ptr->setText( norm ) ;
+			}
+		} ) ;
+	}
 }
 
 void buildBatchPage( Ui::MainWindow& ui,const std::function< int() >& retryFailed,const std::function< int() >& clearDone )
+{
+	ShellActions actions ;
+	actions.retryBatchFailed = retryFailed ;
+	actions.clearBatchDone = clearDone ;
+
+	buildBatchPage( ui,actions ) ;
+}
+
+void buildBatchPage( Ui::MainWindow& ui,const ShellActions& actions )
 {
 	auto page = ui.tabBatchDownloader ;
 
@@ -124,15 +519,35 @@ void buildBatchPage( Ui::MainWindow& ui,const std::function< int() >& retryFaile
 	auto formats = formatBar( page,ui.lineEditBDUrlOptions,ui.cbEngineTypeBD,ui.pbBDOptions,advanced ) ;
 
 	styleTable( ui.tableWidgetBD ) ;
-	installRowDelegate( ui.tableWidgetBD ) ;
+
+	RowCardActions rowActions ;
+	rowActions.retry  = actions.retryBatchRow ;
+	rowActions.open   = actions.openBatchRow ;
+	rowActions.reveal = actions.revealBatchRow ;
+	rowActions.remove = actions.removeBatchRow ;
+	rowActions.cancel = actions.cancelBatchRow ;
+
+	installRowDelegate( ui.tableWidgetBD,rowActions ) ;
 	bindDeleteKey( ui.tableWidgetBD ) ;
 	emptyState( ui.tableWidgetBD,"list-plus",QObject::tr( "Your list is empty" ),
 		    QObject::tr( "Add links above. Right click here for more actions." ) ) ;
 
-	m->addLayout( header( QObject::tr( "Download many at once" ),page,ui.tableWidgetBD,{ ui.pbBDCancel,ui.pbBDDownload },retryFailed,clearDone ) ) ;
+	new EmptyBatchViewportFilter( ui.tableWidgetBD,ui.pbBDPasteClipboard,actions.importBatchList ) ;
+
+	ListBarConfig barCfg ;
+	barCfg.firstItemRow     = 0 ;
+	barCfg.monitorClipboard = ui.cbBDMonitorClipboardContent ;
+	barCfg.importList       = actions.importBatchList ;
+	barCfg.exportList       = actions.exportBatchList ;
+	barCfg.downloadSelected = actions.batchDownloadSelected ;
+
+	auto listBar = buildListToolbar( page,ui.tableWidgetBD,barCfg ) ;
+
+	m->addLayout( header( QObject::tr( "Download many at once" ),page,ui.tableWidgetBD,{ ui.pbBDCancel,ui.pbBDDownload },actions.retryBatchFailed,actions.clearBatchDone ) ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
+	m->addWidget( listBar ) ;
 	m->addWidget( ui.tableWidgetBD,1 ) ;
 
 	// Full page view with formats, subtitles, comments or the history of a list entry
@@ -194,6 +609,8 @@ void buildBatchPage( Ui::MainWindow& ui,const std::function< int() >& retryFaile
 	d->addWidget( ui.plainTextEditBD ) ;
 	d->addLayout( line( ui.label_8,ui.lineEditStartTimeInterval ) ) ;
 	d->addLayout( line( ui.label_9,ui.lineEditEndTimeInterval ) ) ;
+	bindTimeNormalize( ui.lineEditStartTimeInterval ) ;
+	bindTimeNormalize( ui.lineEditEndTimeInterval ) ;
 	d->addLayout( line( ui.label_7,ui.lineEditChapters ) ) ;
 	d->addWidget( ui.cbSplitByChapters ) ;
 	d->addSpacing( 4 ) ;
@@ -201,6 +618,15 @@ void buildBatchPage( Ui::MainWindow& ui,const std::function< int() >& retryFaile
 }
 
 void buildPlaylistPage( Ui::MainWindow& ui,const std::function< int() >& retryFailed,const std::function< int() >& clearDone )
+{
+	ShellActions actions ;
+	actions.retryPlaylistFailed = retryFailed ;
+	actions.clearPlaylistDone = clearDone ;
+
+	buildPlaylistPage( ui,actions ) ;
+}
+
+void buildPlaylistPage( Ui::MainWindow& ui,const ShellActions& actions )
 {
 	auto page = ui.tabPlayListDownloader ;
 
@@ -214,7 +640,7 @@ void buildPlaylistPage( Ui::MainWindow& ui,const std::function< int() >& retryFa
 	setRole( ui.pbPLCancel,Role::Danger,"x" ) ;
 	setRole( ui.pbPLChangeTableSize,Role::Ghost ) ;
 
-	relabel( ui.pbPLChangeTableSize,"Hide",QCoreApplication::translate( "MainWindow","Hide Controls" ) ) ;
+	relabel( ui.pbPLChangeTableSize,"Hide",QObject::tr( "Hide controls" ) ) ;
 	setRole( ui.pbPLRangeHistory,Role::Icon,"history" ) ;
 	setRole( ui.pbPLOptionsHistory,Role::Icon,"history" ) ;
 	setRole( ui.pbPLDownloadOptions,Role::Icon,"settings" ) ;
@@ -246,23 +672,42 @@ void buildPlaylistPage( Ui::MainWindow& ui,const std::function< int() >& retryFa
 	auto formats = formatBar( page,ui.lineEditPLUrlOptions,ui.cbEngineTypePD,ui.pbPLOptions,advanced ) ;
 
 	styleTable( ui.tableWidgetPl ) ;
-	installRowDelegate( ui.tableWidgetPl ) ;
+
+	RowCardActions rowActions ;
+	rowActions.retry  = actions.retryPlaylistRow ;
+	rowActions.open   = actions.openPlaylistRow ;
+	rowActions.reveal = actions.revealPlaylistRow ;
+	rowActions.remove = actions.removePlaylistRow ;
+	rowActions.cancel = actions.cancelPlaylistRow ;
+
+	installRowDelegate( ui.tableWidgetPl,rowActions ) ;
 	bindDeleteKey( ui.tableWidgetPl ) ;
 	emptyState( ui.tableWidgetPl,"list-video",QObject::tr( "No playlist loaded" ),
 		    QObject::tr( "Paste a link above and press Load playlist." ) ) ;
 
-	QObject::connect( ui.lineEditPLUrl,&QLineEdit::returnPressed,page,[ &ui ](){
+	QPointer< QLineEdit > plUrl( ui.lineEditPLUrl ) ;
+	QPointer< QPushButton > plGetList( ui.pbPLGetList ) ;
 
-		if( ui.pbPLGetList->isEnabled() && !ui.lineEditPLUrl->text().trimmed().isEmpty() ){
+	QObject::connect( ui.lineEditPLUrl,&QLineEdit::returnPressed,page,[ plUrl,plGetList ](){
 
-			ui.pbPLGetList->click() ;
+		if( plUrl && plGetList && plGetList->isEnabled() && !plUrl->text().trimmed().isEmpty() ){
+
+			plGetList->click() ;
 		}
 	} ) ;
 
-	m->addLayout( header( QObject::tr( "Download a playlist" ),page,ui.tableWidgetPl,{ ui.pbPLChangeTableSize,ui.pbPLCancel,ui.pbPLDownload },retryFailed,clearDone ) ) ;
+	ListBarConfig barCfg ;
+	barCfg.firstItemRow     = 1 ;
+	barCfg.exportList       = actions.exportPlaylistList ;
+	barCfg.downloadSelected = actions.playlistDownloadSelected ;
+
+	auto listBar = buildListToolbar( page,ui.tableWidgetPl,barCfg ) ;
+
+	m->addLayout( header( QObject::tr( "Download a playlist" ),page,ui.tableWidgetPl,{ ui.pbPLChangeTableSize,ui.pbPLCancel,ui.pbPLDownload },actions.retryPlaylistFailed,actions.clearPlaylistDone ) ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( formats ) ;
+	m->addWidget( listBar ) ;
 	m->addWidget( ui.tableWidgetPl,1 ) ;
 
 	// Saved playlists (subscriptions)

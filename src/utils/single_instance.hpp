@@ -17,6 +17,9 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#pragma once
+
+#include <functional>
 #include <memory>
 #include <iostream>
 
@@ -122,36 +125,61 @@ namespace utils
 			oneinstance( AppInfo info,InstanceArgs iargs ) :
 				m_info( std::move( info ) ),
 				m_iargs( std::move( iargs ) ),
-				m_exec( [ this ](){ this->run() ; } ),
-				m_lockFile( lockFilePath( m_info.socketPath ) )
+				m_lockFile( lockFilePath( m_info.socketPath ) ),
+				m_exec( [ this ](){ this->run() ; } )
 			{
-				m_lockFile.lock() ;
+				m_locked = m_lockFile.lock() ;
+
+				if( !m_locked ){
+
+					std::cerr << "Failed to acquire single-instance lock file" << std::endl ;
+				}
 			}
 			~oneinstance()
 			{
 				if( m_localServer.isListening() ){
 
 					m_localServer.close() ;
-					QFile::remove( m_info.socketPath ) ;
+
+					if( !isWindowsPipePath( m_info.socketPath ) ){
+
+						QFile::remove( m_info.socketPath ) ;
+					}
 				}
+
+				this->unlockLockFile() ;
 			}
 			int exec()
 			{
 				return m_info.app.exec() ;
 			}
 		private:
+			static bool isWindowsPipePath( const QString& socketPath )
+			{
+				return socketPath.startsWith( "\\\\.\\pipe\\" ) ;
+			}
 			static QString lockFilePath( const QString& socketPath )
 			{
-				if( socketPath.startsWith( "\\\\.\\pipe\\" ) ){
+				if( isWindowsPipePath( socketPath ) ){
 
 					return QDir::tempPath() + "/" + socketPath.mid( 9 ) + ".lock" ;
 				}
 
 				return socketPath + ".lock" ;
 			}
+			void unlockLockFile()
+			{
+				if( m_locked ){
+
+					m_lockFile.unlock() ;
+					m_locked = false ;
+				}
+			}
 			void run()
 			{
-				if( QFile::exists( m_info.socketPath ) ){
+				const bool winPipe = isWindowsPipePath( m_info.socketPath ) ;
+
+				if( winPipe || QFile::exists( m_info.socketPath ) ){
 
 					auto errConn = std::make_shared< QMetaObject::Connection >() ;
 
@@ -162,34 +190,47 @@ namespace utils
 						if( !m_info.data.isEmpty() ){
 
 							m_localSocket.write( m_info.data ) ;
-							m_localSocket.waitForBytesWritten() ;
+
+							while( m_localSocket.bytesToWrite() > 0 ){
+
+								if( !m_localSocket.waitForBytesWritten() ){
+
+									break ;
+								}
+							}
 						}
 
 						m_localSocket.close() ;
 
 						m_iargs.otherInstanceRunning() ;
 
-						m_lockFile.unlock() ;
+						this->unlockLockFile() ;
 
 						m_info.app.quit() ;
 					} ) ;
 
+					auto onError = [ this,errConn,winPipe ]( QLocalSocket::LocalSocketError err ){
+
+						QObject::disconnect( *errConn ) ;
+
+						if( !winPipe ){
+
+							m_iargs.otherInstanceCrashed() ;
+							QFile::remove( m_info.socketPath ) ;
+						}else if( err != QLocalSocket::ServerNotFoundError ){
+
+							m_iargs.otherInstanceCrashed() ;
+						}
+
+						this->start() ;
+					} ;
+
 				#if QT_VERSION < QT_VERSION_CHECK( 5,15,0 )
 					using cs = void( QLocalSocket::* )( QLocalSocket::LocalSocketError ) ;
 
-					*errConn = QObject::connect( &m_localSocket,static_cast< cs >( &QLocalSocket::error ),[ this ]( QLocalSocket::LocalSocketError ){
-
-						m_iargs.otherInstanceCrashed() ;
-						QFile::remove( m_info.socketPath ) ;
-						this->start() ;
-					} ) ;
+					*errConn = QObject::connect( &m_localSocket,static_cast< cs >( &QLocalSocket::error ),std::move( onError ) ) ;
 				#else
-					*errConn = QObject::connect( &m_localSocket,&QLocalSocket::errorOccurred,[ this ]( QLocalSocket::LocalSocketError ){
-
-						m_iargs.otherInstanceCrashed() ;
-						QFile::remove( m_info.socketPath ) ;
-						this->start() ;
-					} ) ;
+					*errConn = QObject::connect( &m_localSocket,&QLocalSocket::errorOccurred,std::move( onError ) ) ;
 				#endif
 					m_localSocket.connectToServer( m_info.socketPath ) ;
 				}else{
@@ -200,44 +241,74 @@ namespace utils
 			{
 				m_mainApp = std::make_unique< typename AppInfo::appType >( std::move( m_info.args ) ) ;
 
-				m_mainApp->start( std::move( m_info.data ) ) ;
-
 				QObject::connect( &m_localServer,&QLocalServer::newConnection,[ this ](){
 
 					while( auto s = m_localServer.nextPendingConnection() ){
 
 						auto buf = std::make_shared< QByteArray >() ;
+						auto delivered = std::make_shared< bool >( false ) ;
+
+						auto finish = [ this,s,buf,delivered ](){
+
+							if( *delivered ){
+
+								return ;
+							}
+
+							*delivered = true ;
+
+							buf->append( s->readAll() ) ;
+
+							if( !buf->isEmpty() && m_mainApp ){
+
+								m_mainApp->hasEvent( *buf ) ;
+							}
+
+							s->deleteLater() ;
+						} ;
 
 						QObject::connect( s,&QLocalSocket::readyRead,[ s,buf ](){
 
 							buf->append( s->readAll() ) ;
 						} ) ;
 
-						QObject::connect( s,&QLocalSocket::disconnected,[ this,s,buf ](){
+						QObject::connect( s,&QLocalSocket::disconnected,finish ) ;
 
-							buf->append( s->readAll() ) ;
+						buf->append( s->readAll() ) ;
 
-							if( !buf->isEmpty() ){
+						if( s->state() == QLocalSocket::UnconnectedState ){
 
-								m_mainApp->hasEvent( *buf ) ;
-							}
-
-							s->deleteLater() ;
-						} ) ;
+							finish() ;
+						}
 					}
 				} ) ;
 
-				m_localServer.listen( m_info.socketPath ) ;
+				bool listening = m_localServer.listen( m_info.socketPath ) ;
 
-				m_lockFile.unlock() ;
+				if( !listening && !isWindowsPipePath( m_info.socketPath ) ){
+
+					QLocalServer::removeServer( m_info.socketPath ) ;
+					listening = m_localServer.listen( m_info.socketPath ) ;
+				}
+
+				if( !listening ){
+
+					std::cerr << "Failed to listen on single-instance socket: "
+						  << m_localServer.errorString().toStdString() << std::endl ;
+				}
+
+				this->unlockLockFile() ;
+
+				m_mainApp->start( std::move( m_info.data ) ) ;
 			}
-			QLocalServer m_localServer ;
-			QLocalSocket m_localSocket ;
-			std::unique_ptr< typename AppInfo::appType > m_mainApp ;
 			AppInfo m_info ;
 			InstanceArgs m_iargs ;
-			details::exec m_exec ;
 			QLockFile m_lockFile ;
+			bool m_locked = false ;
+			std::unique_ptr< typename AppInfo::appType > m_mainApp ;
+			QLocalServer m_localServer ;
+			QLocalSocket m_localSocket ;
+			details::exec m_exec ;
 		} ;
 
 		class AppTypeInterface

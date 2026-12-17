@@ -32,14 +32,20 @@
 
 static QString appPath()
 {
-	auto s = QStandardPaths::standardLocations( QStandardPaths::AppDataLocation ) ;
+	auto m = qEnvironmentVariable( "MediaDownloaderAppDataPath" ) ;
+
+	if( !m.isEmpty() && QDir().mkpath( m ) ){
+
+		return m ;
+	}
+
+	auto s = QStandardPaths::standardLocations( QStandardPaths::GenericDataLocation ) ;
 
 	if( s.isEmpty() ){
 
-		//?????
-		return "" ;
+		return QDir::homePath() + "/.local/share/media-downloader" ;
 	}else{
-		return s.first() + "/media-downloader/" ;
+		return s.first() + "/media-downloader" ;
 	}
 }
 
@@ -68,7 +74,13 @@ int main( int argc,char * argv[] )
 		args.append( argv[ i ] ) ;
 	}
 
-	QDir::setCurrent( tmpPath( basePath ) ) ;
+	const auto tmp = tmpPath( basePath ) ;
+
+	if( !QDir::setCurrent( tmp ) ){
+
+		std::cerr << "Failed to set current directory to " << tmp.toStdString() << '\n' ;
+		return 1 ;
+	}
 
 	QProcess deno ;
 

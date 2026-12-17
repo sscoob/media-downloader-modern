@@ -87,6 +87,10 @@ namespace modern
 	public:
 		Collapsible( QWidget * content,int topMargin,QWidget * parent ) ;
 		void setOpen( bool ) ;
+		bool isOpen() const
+		{
+			return m_open && m_open->target() > 0 ;
+		}
 		QSize sizeHint() const override ;
 		QSize minimumSizeHint() const override ;
 		bool eventFilter( QObject *,QEvent * ) override ;
@@ -105,6 +109,10 @@ namespace modern
 	public:
 		Progress( QWidget * parent ) ;
 		void setValue( double percent ) ; // below zero: working, no numbers yet
+		double value() const
+		{
+			return m_busy ? -1.0 : m_value->target() ;
+		}
 		QSize sizeHint() const override ;
 	protected:
 		void paintEvent( QPaintEvent * ) override ;

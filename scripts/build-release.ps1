@@ -52,17 +52,18 @@ try {
     $stage = Join-Path $build ("pack-" + [guid]::NewGuid().ToString('N'))
     $app = Join-Path $stage $name
     New-Item -Type Directory -Force $app,$dist | Out-Null
+    Remove-Item "$dist\*" -Recurse -Force -ErrorAction SilentlyContinue
     Run $cmake @('-S',$root,'-B',$build,'-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DBUILD_WITH_QT6=ON',
         "-DCMAKE_PREFIX_PATH=$qt","-DCMAKE_CXX_COMPILER=$compiler","-DCMAKE_MAKE_PROGRAM=$ninja",
         "-DLIBRARIES_LOCATION:PATH=$app","-DOUTPUT_PATH:PATH=$dist")
     Run $cmake @('--build',$build,'--parallel',"$Jobs")
     Copy-Item "$build\media-downloader.exe","$root\LICENSE.txt" $app
-    Run $deploy @('--release','--compiler-runtime','--no-translations','--include-plugins','qsvg,qsvgicon,qwebp,qschannelbackend',"$app\media-downloader.exe")
+    Run $deploy @('--release','--compiler-runtime','--include-plugins','qsvg,qsvgicon,qwebp,qschannelbackend',"$app\media-downloader.exe")
     foreach ($file in 'iconengines\qsvgicon.dll','imageformats\qsvg.dll','imageformats\qwebp.dll','tls\qschannelbackend.dll',
         'platforms\qwindows.dll','Qt6Svg.dll','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll') {
         if (!(Test-Path -LiteralPath "$app\$file")) { throw "Missing deployment file: $file" }
     }
-    New-Item -Type Directory "$app\local","$app\translations","$app\licenses" | Out-Null
+    New-Item -Type Directory -Force "$app\local","$app\translations","$app\licenses" | Out-Null
     Copy-Item "$root\src\modern\icons\LICENSE" "$app\licenses\Lucide.txt"
     Copy-Item "$root\GPLv2","$root\GPLv3" "$app\licenses"
     Copy-Item "$root\translations\*.qm" "$app\translations"
@@ -96,4 +97,7 @@ try {
     $sums
 } finally {
     $env:PATH = $oldPath
+    if ($stage -and (Test-Path -LiteralPath $stage)) {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

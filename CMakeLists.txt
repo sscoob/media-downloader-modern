@@ -15,7 +15,7 @@ set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set( PGR_VERSION "6.4.0" )
+set( PGR_VERSION "7.0.0" )
 set( COPYRIGHT_YEARS "2021-2026" )
 
 INCLUDE(GNUInstallDirs)
@@ -102,6 +102,7 @@ set(SRC
     src/tableWidget.cpp
     src/library.cpp
     src/modern/translate.cpp
+    src/modern/textparse.cpp
     src/modern/theme.cpp
     src/modern/motion.cpp
     src/modern/widgets.cpp
@@ -112,6 +113,9 @@ set(SRC
     src/modern/settingspage.cpp
     src/modern/librarypage.cpp
     src/modern/extras.cpp
+    src/modern/activity.cpp
+    src/modern/palette.cpp
+    src/modern/history.cpp
     src/engines/tests.cpp
     src/engines/yt-dlp.cpp
     src/engines/generic.cpp
@@ -161,15 +165,19 @@ endif()
 if(BUILD_WITH_QT6)
     if(WIN32)
         target_link_libraries(media-downloader advapi32 dwmapi iphlpapi ole32 uuid Qt6::Widgets Qt6::Core Qt6::Network)
-        if(MODERN_SNAPSHOTS)
-            find_package(Qt6 REQUIRED COMPONENTS Gui)
-            target_link_libraries(media-downloader Qt6::GuiPrivate)
-        endif()
     else()
         if(APPLE)
             target_link_libraries(MediaDownloader Qt6::Widgets Qt6::Core Qt6::Network)
         else()
             target_link_libraries(media-downloader Qt6::Widgets Qt6::Core Qt6::Network)
+        endif()
+    endif()
+    if(MODERN_SNAPSHOTS)
+        find_package(Qt6 REQUIRED COMPONENTS Gui)
+        if(APPLE)
+            target_link_libraries(MediaDownloader Qt6::GuiPrivate)
+        else()
+            target_link_libraries(media-downloader Qt6::GuiPrivate)
         endif()
     endif()
 else()
@@ -180,6 +188,14 @@ else()
              target_link_libraries(MediaDownloader Qt5::Widgets Qt5::Core Qt5::Network)
         else()
             target_link_libraries(media-downloader Qt5::Widgets Qt5::Core Qt5::Network)
+        endif()
+    endif()
+    if(MODERN_SNAPSHOTS)
+        find_package(Qt5 REQUIRED COMPONENTS Gui)
+        if(APPLE)
+            target_link_libraries(MediaDownloader Qt5::GuiPrivate)
+        else()
+            target_link_libraries(media-downloader Qt5::GuiPrivate)
         endif()
     endif()
 endif()
@@ -268,18 +284,22 @@ if(APPLE)
 
     file( COPY src/media-downloader.icns DESTINATION  "MediaDownloader.app/Contents/Resources/" )
     file( COPY translations/ar.qm DESTINATION        "MediaDownloader.app/Contents/Resources/translations/" )
+    file( COPY translations/bg_BG.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/de_DE.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
+    file( COPY translations/el_GR.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/en_US.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/es_ES.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/fr_FR.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/it_IT.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/ja_JP.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
+    file( COPY translations/ko_KR.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/nl_NL.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/pl_PL.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/pt_BR.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/ru_RU.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/sv_SE.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/tr_TR.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
+    file( COPY translations/uk_UA.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
     file( COPY translations/zh_CN.qm DESTINATION     "MediaDownloader.app/Contents/Resources/translations/" )
 
     file( COPY changelog DESTINATION                 "MediaDownloader.app/Contents/Resources/" )

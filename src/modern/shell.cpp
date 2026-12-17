@@ -9,15 +9,19 @@
 
 #include "ui_mainwindow.h"
 
+#include <QApplication>
 #include <QButtonGroup>
+#include <QClipboard>
 #include <QDropEvent>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <QPainter>
 #include <QSet>
 #include <QShortcut>
+#include <QStyle>
 #include <QTabBar>
 #include <QTimer>
 #include <QUrl>
@@ -81,7 +85,13 @@ namespace
 				const auto w = qRound( m_width->value() ) ;
 
 				this->setFixedWidth( w ) ;
-				m_brand->setVisible( w == expandedWidth ) ;
+				const bool expanded = ( w == expandedWidth ) ;
+				m_brand->setVisible( expanded ) ;
+
+				if( m_cmdBtn ){
+
+					m_cmdBtn->setText( expanded ? QObject::tr( "Commands" ) : QString() ) ;
+				}
 			} ) ;
 
 			brand->addWidget( logo ) ;
@@ -122,7 +132,7 @@ namespace
 				layout->addWidget( b ) ;
 
 				// Not clicked(): screen readers toggle without clicking
-				QObject::connect( b,&QPushButton::toggled,[ this,i ]( bool on ){
+				QObject::connect( b,&QPushButton::toggled,this,[ this,i ]( bool on ){
 
 					if( on ){
 
@@ -131,26 +141,51 @@ namespace
 				} ) ;
 			}
 
+			m_cmdBtn = new QPushButton( this ) ;
+			m_cmdBtn->setProperty( "modern","nav" ) ;
+			m_cmdBtn->setCursor( Qt::PointingHandCursor ) ;
+			m_cmdBtn->setIconSize( { 20,20 } ) ;
+			m_cmdBtn->setProperty( "iconName","command" ) ;
+			m_cmdBtn->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Fixed ) ;
+			m_cmdBtn->setFocusPolicy( Qt::TabFocus ) ;
+			layout->addWidget( m_cmdBtn ) ;
+
 			QObject::connect( m_tabs,&QTabWidget::currentChanged,this,[ this ]( int i ){
 
 				this->setCurrent( i ) ;
 			} ) ;
 
 			new Watch( window,{ QEvent::Resize },[ this ](){ this->updateWidth() ; } ) ;
+			new Watch( this,{ QEvent::LayoutDirectionChange },[ this ](){ this->updateRtl() ; } ) ;
 
+			this->updateRtl() ;
 			this->setCurrent( m_tabs->currentIndex() ) ;
 			this->updateWidth() ;
 			this->retranslate() ;
+		}
+		QPushButton * commandButton() const
+		{
+			return m_cmdBtn ;
 		}
 		void retranslate()
 		{
 			for( int i = 0 ; i < pageCount ; i++ ){
 
 				auto b = m_buttons[ i ] ;
+				const auto label = this->name( i ) ;
 
-				b->setText( this->name( i ) ) ;
-				b->setToolTip( this->name( i ) + "  (Ctrl+" + QString::number( i + 1 ) + ")" ) ;
-				b->setAccessibleName( this->name( i ) ) ;
+				b->setText( label ) ;
+				b->setToolTip( label + "  (Ctrl+" + QString::number( i + 1 ) + ")" ) ;
+				b->setAccessibleName( label ) ;
+			}
+
+			if( m_cmdBtn ){
+
+				const bool expanded = m_window->width() >= compactBelow ;
+
+				m_cmdBtn->setText( expanded ? QObject::tr( "Commands" ) : QString() ) ;
+				m_cmdBtn->setToolTip( QObject::tr( "Commands  (Ctrl+K)" ) ) ;
+				m_cmdBtn->setAccessibleName( QObject::tr( "Commands" ) ) ;
 			}
 		}
 		QPointer< Ease > makeBadge( QPushButton * b )
@@ -195,23 +230,27 @@ namespace
 
 			auto dot = this->makeBadge( b ) ;
 
-			auto sync = [ table,dot ](){
+			auto sync = [ table,b,dot ](){
 
 				if( !dot ){
 
 					return ;
 				}
 
-				auto running = false ;
+				int runningCount = 0 ;
 
-				for( int i = 0 ; i < table->rowCount() && !running ; i++ ){
+				for( int i = 0 ; i < table->rowCount() ; i++ ){
 
 					auto item = table->item( i,1 ) ;
 
-					running = item && item->data( StateRole ).toString() == "Running" ;
+					if( item && item->data( StateRole ).toString() == "Running" ){
+
+						runningCount++ ;
+					}
 				}
 
-				dot->to( running ) ;
+				b->setProperty( prop::badgeCount,runningCount ) ;
+				dot->to( runningCount > 0 ? 1.0 : 0.0 ) ;
 			} ;
 
 			onTableChange( table,b,later( b,150,sync ) ) ;
@@ -246,11 +285,30 @@ namespace
 			p.drawRoundedRect( QRectF( rtl ? r.right() - 3 : r.left(),r.center().y() - 9,3,18 ),1.5,1.5 ) ;
 		}
 	private:
+		static QString shortLabel( int i )
+		{
+			switch( i ){
+
+			case 0 : return QObject::tr( "Download" ) ;
+			case 1 : return QObject::tr( "Batch" ) ;
+			case 2 : return QObject::tr( "Playlist" ) ;
+			case 3 : return QObject::tr( "Library" ) ;
+			case 4 : return QObject::tr( "Settings" ) ;
+			case 5 : return QObject::tr( "About" ) ;
+			default : return {} ;
+			}
+		}
 		QString name( int i ) const
 		{
 			auto m = m_tabs->tabText( i ) ;
 
-			return m == pages[ i ].english ? pages[ i ].shortName : m ;
+			return m == pages[ i ].english ? Sidebar::shortLabel( i ) : m ;
+		}
+		void updateRtl()
+		{
+			this->setProperty( prop::rtl,this->layoutDirection() == Qt::RightToLeft ) ;
+			this->style()->unpolish( this ) ;
+			this->style()->polish( this ) ;
 		}
 		void setCurrent( int current )
 		{
@@ -285,6 +343,7 @@ namespace
 		QButtonGroup * m_group ;
 		QLabel * m_brand ;
 		QPushButton * m_buttons[ pageCount ] ;
+		QPushButton * m_cmdBtn = nullptr ;
 		Ease * m_marker ;
 		Ease * m_width ;
 	} ;
@@ -405,7 +464,7 @@ namespace
 				auto toBatch = links.size() > 1 || m_ui.tabWidget->currentIndex() == 1 ;
 				auto target  = toBatch ? m_ui.lineEditBDUrl : this->target() ;
 
-				if( !target->isEnabled() || target->isHidden() ){
+				if( !target->isEnabled() || ( toBatch ? target->isHidden() : !target->isVisible() ) ){
 
 					if( e->type() == QEvent::Drop ){
 
@@ -547,18 +606,23 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 	window->setMinimumSize( 780,600 ) ;
 	window->setMaximumSize( QWIDGETSIZE_MAX,QWIDGETSIZE_MAX ) ;
 
+	if( auto host = ui.tabWidget->parentWidget() ){
+
+		host->setProperty( prop::modern,"host" ) ;
+	}
+
 	ui.tabWidget->tabBar()->hide() ;
 	ui.tabWidget->setDocumentMode( true ) ;
 	ui.tabWidget->setFocusPolicy( Qt::NoFocus ) ;
 	ui.tabWidget->setMinimumSize( 0,0 ) ;
 	ui.tabWidget->setMaximumSize( QWIDGETSIZE_MAX,QWIDGETSIZE_MAX ) ;
 
-	buildDownloadPage( ui,actions.openFolder ) ;
-	buildBatchPage( ui,actions.retryBatchFailed,actions.clearBatchDone ) ;
-	buildPlaylistPage( ui,actions.retryPlaylistFailed,actions.clearPlaylistDone ) ;
-	buildLibraryPage( ui ) ;
-	buildSettingsPage( ui ) ;
-	buildAboutPage( ui ) ;
+	buildDownloadPage( ui,actions ) ;
+	buildBatchPage( ui,actions ) ;
+	buildPlaylistPage( ui,actions ) ;
+	buildLibraryPage( ui,actions ) ;
+	buildSettingsPage( ui,actions ) ;
+	buildAboutPage( ui,actions ) ;
 
 	auto layout = new QHBoxLayout( ui.centralWidget ) ;
 
@@ -578,20 +642,251 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 
 	installExtras( window,ui.tabWidget,ui.tableWidgetBD,ui.tableWidgetPl,
 		       { ui.lineEditURL,ui.lineEditBDUrl,ui.lineEditPLUrl },
-		       { nullptr,ui.pbBDAdd,nullptr },
+		       { ui.pbDownload,ui.pbBDAdd,ui.pbPLGetList },
 		       actions.setTrayTooltip ) ;
+
+	QPointer< QWidget > win( window ) ;
+	QPointer< QTabWidget > tabs( ui.tabWidget ) ;
+	QPointer< QLineEdit > urlEdit( ui.lineEditURL ) ;
+	QPointer< QPushButton > pbDownload( ui.pbDownload ) ;
+	QPointer< QCheckBox > monitorCb( ui.cbBDMonitorClipboardContent ) ;
+	QPointer< QPushButton > libraryRefresh( ui.pbLibraryRefresh ) ;
+	QPointer< QComboBox > themeCombo( ui.comboBoxConfigureDarkTheme ) ;
+
+	auto selectTheme = [ themeCombo ]( const QString& name ){
+
+		if( !themeCombo ){
+
+			return ;
+		}
+
+		for( int i = 0 ; i < themeCombo->count() ; i++ ){
+
+			if( themeCombo->itemData( i ).toString().compare( name,Qt::CaseInsensitive ) == 0 ||
+			    themeCombo->itemText( i ).compare( name,Qt::CaseInsensitive ) == 0 ){
+
+				themeCombo->setCurrentIndex( i ) ;
+				return ;
+			}
+		}
+	} ;
+
+	auto buildCommands = [ win,tabs,urlEdit,pbDownload,monitorCb,libraryRefresh,selectTheme,actions ](){
+
+		QList< PaletteCommand > cmds ;
+
+		auto nav = QObject::tr( "Navigation" ) ;
+		auto dls = QObject::tr( "Downloads" ) ;
+		auto batchCat = QObject::tr( "Batch" ) ;
+		auto plCat = QObject::tr( "Playlist" ) ;
+		auto libCat = QObject::tr( "Library" ) ;
+		auto appCat = QObject::tr( "Appearance" ) ;
+		auto setCat = QObject::tr( "Settings" ) ;
+		auto helpCat = QObject::tr( "Help" ) ;
+
+		const struct { const char * id ; QString title ; const char * sc ; const char * icon ; int idx ; } navItems[] = {
+			{ "page.download",QObject::tr( "Go to Download" ),"Ctrl+1","download",0 },
+			{ "page.batch",QObject::tr( "Go to Batch" ),"Ctrl+2","list-plus",1 },
+			{ "page.playlist",QObject::tr( "Go to Playlist" ),"Ctrl+3","list-video",2 },
+			{ "page.library",QObject::tr( "Go to Library" ),"Ctrl+4","library",3 },
+			{ "page.settings",QObject::tr( "Go to Settings" ),"Ctrl+5","settings",4 },
+			{ "page.about",QObject::tr( "Go to About" ),"Ctrl+6","info",5 }
+		} ;
+
+		for( const auto& item : navItems ){
+
+			const int idx = item.idx ;
+			cmds.append( { item.id,item.title,nav,item.sc,item.icon,[ tabs,idx ](){
+				if( tabs ){
+					tabs->setCurrentIndex( idx ) ;
+				}
+			},{} } ) ;
+		}
+
+		cmds.append( { "download.paste",QObject::tr( "Paste & download" ),dls,"Ctrl+Shift+V","clipboard-paste",[ tabs,urlEdit,pbDownload ](){
+			const auto link = parseWebLink( QApplication::clipboard()->text() ) ;
+			if( link.isEmpty() ){
+				toast( QObject::tr( "Copy a link first" ) ) ;
+				return ;
+			}
+			if( tabs ){
+				tabs->setCurrentIndex( 0 ) ;
+			}
+			if( urlEdit ){
+				urlEdit->setText( link ) ;
+				urlEdit->setFocus() ;
+			}
+			if( pbDownload && pbDownload->isEnabled() ){
+				pbDownload->click() ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "history.open",QObject::tr( "Recent downloads" ),dls,"Ctrl+H","history",[ win ](){
+			if( win ){
+				openHistoryDrawer( win ) ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "folder.open",QObject::tr( "Open download folder" ),dls,"Ctrl+O","folder-open",[ actions ](){
+			if( actions.openFolder ){
+				actions.openFolder() ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "batch.retry",QObject::tr( "Retry failed in Batch" ),batchCat,QString(),"rotate-ccw",[ actions ](){
+			if( actions.retryBatchFailed ){
+				const int n = actions.retryBatchFailed() ;
+				if( n > 0 ){
+					toast( QObject::tr( "Retrying %1 failed" ).arg( n ) ) ;
+				}
+			}
+		},{} } ) ;
+
+		cmds.append( { "batch.clear",QObject::tr( "Clear finished in Batch" ),batchCat,QString(),"eraser",[ actions ](){
+			if( actions.clearBatchDone ){
+				const int n = actions.clearBatchDone() ;
+				if( n > 0 ){
+					toast( QObject::tr( "Cleared %1 finished" ).arg( n ) ) ;
+				}
+			}
+		},{} } ) ;
+
+		cmds.append( { "playlist.retry",QObject::tr( "Retry failed in Playlist" ),plCat,QString(),"rotate-ccw",[ actions ](){
+			if( actions.retryPlaylistFailed ){
+				const int n = actions.retryPlaylistFailed() ;
+				if( n > 0 ){
+					toast( QObject::tr( "Retrying %1 failed" ).arg( n ) ) ;
+				}
+			}
+		},{} } ) ;
+
+		cmds.append( { "playlist.clear",QObject::tr( "Clear finished in Playlist" ),plCat,QString(),"eraser",[ actions ](){
+			if( actions.clearPlaylistDone ){
+				const int n = actions.clearPlaylistDone() ;
+				if( n > 0 ){
+					toast( QObject::tr( "Cleared %1 finished" ).arg( n ) ) ;
+				}
+			}
+		},{} } ) ;
+
+		cmds.append( { "batch.import",QObject::tr( "Import links to Batch" ),batchCat,QString(),"upload",[ actions ](){
+			if( actions.importBatchList ){
+				actions.importBatchList() ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "batch.export",QObject::tr( "Export Batch list" ),batchCat,QString(),"download",[ actions ](){
+			if( actions.exportBatchList ){
+				actions.exportBatchList() ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "clipboard.toggle",QObject::tr( "Toggle auto-catch clipboard" ),batchCat,QString(),"clipboard-paste",[ monitorCb ](){
+			if( monitorCb ){
+				monitorCb->toggle() ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "library.refresh",QObject::tr( "Refresh library" ),libCat,"F5","refresh-cw",[ tabs,libraryRefresh ](){
+			if( tabs ){
+				tabs->setCurrentIndex( 3 ) ;
+			}
+			if( libraryRefresh && libraryRefresh->isEnabled() ){
+				libraryRefresh->click() ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "theme.system",QObject::tr( "Theme: System" ),appCat,QString(),"sliders-horizontal",[ selectTheme ](){
+			selectTheme( QStringLiteral( "Platform Default" ) ) ;
+		},{} } ) ;
+
+		cmds.append( { "theme.dark",QObject::tr( "Theme: Dark" ),appCat,QString(),"sliders-horizontal",[ selectTheme ](){
+			selectTheme( QStringLiteral( "Dark" ) ) ;
+		},{} } ) ;
+
+		cmds.append( { "theme.pure_dark",QObject::tr( "Theme: Pure Dark" ),appCat,QString(),"sliders-horizontal",[ selectTheme ](){
+			selectTheme( QStringLiteral( "Pure Dark" ) ) ;
+		},{} } ) ;
+
+		cmds.append( { "theme.light",QObject::tr( "Theme: Light" ),appCat,QString(),"sliders-horizontal",[ selectTheme ](){
+			selectTheme( QStringLiteral( "Light" ) ) ;
+		},{} } ) ;
+
+		cmds.append( { "motion.toggle",QObject::tr( "Toggle smooth animations" ),appCat,QString(),"toggle-on",[](){
+			toggleMotion( !motionEnabled() ) ;
+		},{} } ) ;
+
+		cmds.append( { "config.open",QObject::tr( "Open config folder" ),setCat,QString(),"folder",[ actions ](){
+			if( actions.openConfigFolder ){
+				actions.openConfigFolder() ;
+			}
+		},{} } ) ;
+
+		cmds.append( { "help.shortcuts",QObject::tr( "Keyboard shortcuts" ),helpCat,"F1","info",[ win ](){
+			if( win ){
+				for( auto sc : win->findChildren< QShortcut * >() ){
+					if( sc->key() == QKeySequence( QKeySequence::HelpContents ) ){
+						QMetaObject::invokeMethod( sc,"activated" ) ;
+						break ;
+					}
+				}
+			}
+		},{} } ) ;
+
+		return cmds ;
+	} ;
+
+	openCommandPalette( window,buildCommands() ) ;
+
+	QObject::connect( g_sidebar->commandButton(),&QPushButton::clicked,window,[ win,buildCommands ](){
+
+		if( win && !hasActiveOverlay( win ) ){
+
+			openCommandPalette( win,buildCommands() ) ;
+		}
+	} ) ;
+
+	auto cmdShortcut = new QShortcut( QKeySequence( "Ctrl+K" ),window ) ;
+	cmdShortcut->setContext( Qt::WindowShortcut ) ;
+	QObject::connect( cmdShortcut,&QShortcut::activated,window,[ win,buildCommands ](){
+
+		if( win && !hasActiveOverlay( win ) ){
+
+			openCommandPalette( win,buildCommands() ) ;
+		}
+	} ) ;
+
+	auto openFolderShortcut = new QShortcut( QKeySequence( "Ctrl+O" ),window ) ;
+	openFolderShortcut->setContext( Qt::WindowShortcut ) ;
+	QObject::connect( openFolderShortcut,&QShortcut::activated,window,[ win,actions ](){
+
+		if( win && !hasActiveOverlay( win ) && actions.openFolder ){
+
+			actions.openFolder() ;
+		}
+	} ) ;
 
 	revealPages( ui.tabWidget ) ;
 	revealPages( ui.tabWidgetConfigure ) ;
 
 	// Styles the other pages while nothing else happens: the first visit is as smooth as the next ones
-	QTimer::singleShot( 600,window,[ &ui ](){
+	QTimer::singleShot( 600,window,[ tabs ](){
 
-		for( int i = 0 ; i < ui.tabWidget->count() ; i++ ){
+		if( !tabs ){
 
-			auto page = ui.tabWidget->widget( i ) ;
+			return ;
+		}
+
+		for( int i = 0 ; i < tabs->count() ; i++ ){
+
+			QPointer< QWidget > page( tabs->widget( i ) ) ;
 
 			QTimer::singleShot( 60 * i,page,[ page ](){
+
+				if( !page ){
+
+					return ;
+				}
 
 				page->ensurePolished() ;
 
@@ -606,9 +901,12 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 	} ) ;
 
 	// The first page after the window opens
-	new Watch( window,{ QEvent::Show },[ &ui ](){
+	new Watch( window,{ QEvent::Show },[ tabs ](){
 
-		reveal( ui.tabWidget->currentWidget(),14,steady + 80 ) ;
+		if( tabs ){
+
+			reveal( tabs->currentWidget(),14,steady + 80 ) ;
+		}
 	} ) ;
 
 	applyWindowChrome( window ) ;

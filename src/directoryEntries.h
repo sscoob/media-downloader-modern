@@ -33,10 +33,12 @@ private:
 	class entry
 	{
 	public:
-		entry( qint64 d,QString p,bool f ) :
+		entry( qint64 d,QString p,bool f,qint64 s = 0,qint64 m = 0 ) :
 			m_dateCreated( d ),
 			m_path( std::move( p ) ),
-			m_folder( f )
+			m_folder( f ),
+			m_size( s ),
+			m_modifiedSecs( m )
 		{
 		}
 		bool isFolder() const
@@ -51,10 +53,20 @@ private:
 		{
 			return m_dateCreated ;
 		}
+		qint64 size() const
+		{
+			return m_size ;
+		}
+		qint64 modifiedSecs() const
+		{
+			return m_modifiedSecs ;
+		}
 	private:
 		qint64 m_dateCreated ;
 		QString m_path ;
 		bool m_folder ;
+		qint64 m_size = 0 ;
+		qint64 m_modifiedSecs = 0 ;
 	} ;
 	class wrapper
 	{
@@ -162,21 +174,56 @@ public:
 
 		this->sort( meaw() ) ;
 	}
+	void sortBySizeAscending()
+	{
+		struct meaw
+		{
+			bool operator()( const entry& lhs,const entry& rhs ) const
+			{
+				return lhs.size() < rhs.size() ;
+			}
+		} ;
+
+		this->sort( meaw() ) ;
+	}
+	void sortBySizeDescending()
+	{
+		struct meaw
+		{
+			bool operator()( const entry& lhs,const entry& rhs ) const
+			{
+				return lhs.size() > rhs.size() ;
+			}
+		} ;
+
+		this->sort( meaw() ) ;
+	}
+	qint64 totalFileBytes() const
+	{
+		qint64 total = 0 ;
+
+		for( const auto& it : m_files ){
+
+			total += it.size() ;
+		}
+
+		return total ;
+	}
 	template< typename sorter>
 	void sort( sorter s )
 	{
 		std::sort( m_folders.begin(),m_folders.end(),s ) ;
 		std::sort( m_files.begin(),m_files.end(),s ) ;
 	}
-	void addFile( qint64 dateCreated,QString path )
+	void addFile( qint64 dateCreated,QString path,qint64 size = 0,qint64 modifiedSecs = 0 )
 	{
 		m_joined.clear() ;
-		m_files.emplace_back( dateCreated,std::move( path ),false ) ;
+		m_files.emplace_back( dateCreated,std::move( path ),false,size,modifiedSecs ) ;
 	}
-	void addFolder( qint64 dateCreated,QString path )
+	void addFolder( qint64 dateCreated,QString path,qint64 modifiedSecs = 0 )
 	{
 		m_joined.clear() ;
-		m_folders.emplace_back( dateCreated,std::move( path ),true ) ;
+		m_folders.emplace_back( dateCreated,std::move( path ),true,0,modifiedSecs ) ;
 	}
 
 	class iter
@@ -205,6 +252,18 @@ public:
 			}else{
 				return directoryEntries::ICON::FILE ;
 			}
+		}
+		qint64 size() const
+		{
+			return m_entries->data()[ m_position ]->size() ;
+		}
+		qint64 modifiedSecs() const
+		{
+			return m_entries->data()[ m_position ]->modifiedSecs() ;
+		}
+		bool isFolder() const
+		{
+			return m_entries->data()[ m_position ]->isFolder() ;
 		}
 		iter next() const
 		{

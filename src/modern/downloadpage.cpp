@@ -11,127 +11,39 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QFileInfo>
 #include <QPainter>
-#include <QRegularExpression>
-#include <QTextBlock>
+#include <QPointer>
+#include <QStorageInfo>
+#include <QUrl>
 
 namespace modern
 {
 namespace
 {
-	struct Status
+	enum class CardState
 	{
-		QString text ;
-		QString metric ;
-		double percent = -1 ;
-		bool failed = false ;
-		bool cancelled = false ;
+		None = -1,
+		Running = 0,
+		Failed = 1,
+		Succeeded = 2,
+		Cancelled = 3
 	} ;
-
-	// The log is the only place that knows how a basic download is doing
-	Status readLog( const QPlainTextEdit& log )
-	{
-		static const QRegularExpression percent( "(\\d{1,3}(?:\\.\\d+)?)\\s*%" ) ;
-		static const QRegularExpression speed( "(\\d+(?:\\.\\d+)?\\s*[KMGTP]?i?B/s)" ) ;
-		static const QRegularExpression eta( "(?:ETA|eta)\\s+([0-9:smh]+)" ) ;
-
-		Status s ;
-
-		// Recovered errors are followed by newer lines, so only the last report counts
-		auto block = log.document()->lastBlock() ;
-
-		for( int i = 0 ; i < 40 && block.isValid() ; i++,block = block.previous() ){
-
-			auto line = block.text().trimmed() ;
-
-			if( line.startsWith( "[media-downloader]" ) ){
-
-				line = line.mid( 18 ).trimmed() ;
-			}
-
-			if( line.isEmpty() || line.startsWith( "cmd:" ) || line.startsWith( "***" ) || line.startsWith( "---" ) ){
-
-				continue ;
-			}
-
-			if( s.text.isEmpty() ){
-
-				s.text   = line ;
-				s.failed = line.startsWith( "ERROR" ) ||
-					   line.startsWith( "Download Failed" ) ||
-					   line.startsWith( QObject::tr( "Download Failed" ) ) ;
-
-				s.cancelled = line.startsWith( "Download Cancelled" ) ||
-					      line.startsWith( "Download cancelled" ) ||
-					      line.startsWith( QCoreApplication::translate( "QObject","Download Cancelled" ) ) ||
-					      line.startsWith( QCoreApplication::translate( "QObject","Download cancelled" ) ) ;
-
-				auto isFileLine = line.startsWith( "[download] Destination:" ) ||
-						  line.startsWith( "Destination:" ) ||
-						  line.startsWith( "[Merger]" ) ||
-						  line.startsWith( "[ExtractAudio]" ) ||
-						  line.contains( "has already been downloaded" ) ;
-
-				// Older lines are about something that is already finished
-				if( !isFileLine ){
-
-					auto m = percent.match( line ) ;
-
-					if( m.hasMatch() ){
-
-						s.percent = qBound( 0.0,m.captured( 1 ).toDouble(),100.0 ) ;
-
-						QStringList parts ;
-
-						parts.append( QString::number( s.percent,'f',0 ) + "%" ) ;
-
-						auto sm = speed.match( line ) ;
-
-						if( sm.hasMatch() ){
-
-							parts.append( sm.captured( 1 ).simplified() ) ;
-						}
-
-						auto em = eta.match( line ) ;
-
-						if( em.hasMatch() ){
-
-							parts.append( em.captured( 1 ) ) ;
-						}
-
-						s.metric = parts.join( QString::fromUtf8( " \xc2\xb7 " ) ) ;
-					}
-				}
-			}
-
-			if( !s.failed ){
-
-				break ;
-			}
-
-			// The reason is more useful than the error code
-			if( line.startsWith( "ERROR" ) ){
-
-				s.text = line ;
-
-				break ;
-			}
-		}
-
-		return s ;
-	}
 
 	class StatusCard : public QFrame
 	{
 	public:
-		StatusCard( QWidget * parent,Ui::MainWindow& ui,QWidget * hero,const std::function< void() >& openFolder ) :
+		StatusCard( QWidget * parent,Ui::MainWindow& ui,QWidget * hero,const ShellActions& actions ) :
 			QFrame( parent ),
 			m_log( *ui.plainTextEditLogger ),
 			m_cancel( *ui.pbCancel ),
 			m_url( *ui.lineEditURL ),
 			m_download( *ui.pbDownload ),
 			m_table( *ui.bdTableWidgetList ),
-			m_hero( hero )
+			m_hero( hero ),
+			m_openFolder( actions.openFolder ),
+			m_lastFilePath( actions.basicLastFilePath )
 		{
 			auto update = [ this ](){ this->update() ; } ;
 
@@ -173,11 +85,34 @@ namespace
 
 			m_icon->setFixedSize( 24,24 ) ;
 
+			m_openFile = new QPushButton( QObject::tr( "Open file" ),this ) ;
+
+			setRole( m_openFile,Role::Secondary,"play" ) ;
+
+			QObject::connect( m_openFile,&QPushButton::clicked,this,[ this ](){
+
+				if( m_lastFilePath ){
+
+					const auto path = m_lastFilePath() ;
+
+					if( !path.isEmpty() && QFileInfo::exists( path ) ){
+
+						QDesktopServices::openUrl( QUrl::fromLocalFile( path ) ) ;
+					}
+				}
+			} ) ;
+
 			m_folder = new QPushButton( QObject::tr( "Open folder" ),this ) ;
 
 			setRole( m_folder,Role::Ghost,"folder-open" ) ;
 
-			QObject::connect( m_folder,&QPushButton::clicked,this,openFolder ) ;
+			QObject::connect( m_folder,&QPushButton::clicked,this,[ this ](){
+
+				if( m_openFolder ){
+
+					m_openFolder() ;
+				}
+			} ) ;
 
 			m_copy = new QPushButton( this ) ;
 
@@ -207,12 +142,18 @@ namespace
 			row->addWidget( m_percent ) ;
 			row->addWidget( m_copy ) ;
 			row->addWidget( m_retry ) ;
+			row->addWidget( m_openFile ) ;
 			row->addWidget( m_folder ) ;
 			row->addWidget( details ) ;
+
+			m_hint = caption( QString(),this ) ;
+			m_hint->setWordWrap( true ) ;
+			m_hint->hide() ;
 
 			m_bar = new Progress( this ) ;
 
 			m->addLayout( row ) ;
+			m->addWidget( m_hint ) ;
 			m->addWidget( m_bar ) ;
 
 			auto sync = [ this ](){ this->sync() ; } ;
@@ -257,10 +198,12 @@ namespace
 	private:
 		void updateIcon()
 		{
-			if( m_state < 0 ){
+			if( m_state == CardState::None ){
 
 				return ;
 			}
+
+			const int idx = static_cast< int >( m_state ) ;
 
 			const char * names[] = { "download","circle-alert","circle-check","circle-x" } ;
 
@@ -279,16 +222,16 @@ namespace
 			p.setOpacity( qBound( 0.0,m_pop->value() * 1.5,1.0 ) ) ;
 			p.translate( 12,12 ) ;
 			p.scale( m_pop->value(),m_pop->value() ) ;
-			p.drawPixmap( QPointF( -10,-10 ),pixmap( names[ m_state ],colors[ m_state ],20 ) ) ;
+			p.drawPixmap( QPointF( -10,-10 ),pixmap( names[ idx ],colors[ idx ],20 ) ) ;
 			p.end() ;
 
 			m_icon->setPixmap( canvas ) ;
 		}
 		void sync()
 		{
-			auto s         = readLog( m_log ) ;
-			auto busy      = m_cancel.isEnabled() || !m_download.isEnabled() ;
-			auto has       = !s.text.isEmpty() ;
+			auto s         = parseBasicLog( m_log ) ;
+			auto busy      = isBasicDownloadRunning( &m_cancel ) ;
+			auto has       = !s.text.isEmpty() || busy ;
 			auto showTable = !m_table.isHidden() ;
 
 			this->setVisible( has ) ;
@@ -297,20 +240,25 @@ namespace
 
 			m_hero->setVisible( !( m_showLog && has ) && !showTable ) ;
 
-			if( m_cancel.isEnabled() && !m_cancel.property( "modernListOnly" ).toBool() ){
+			if( busy ){
 
 				m_started = true ;
 			}
 
-			// Until something was downloaded the log only has version checks
-			m_full = m_started || busy || s.failed ? s.text : QObject::tr( "Ready" ) ;
+			if( busy && s.text.isEmpty() ){
 
-			// "[download] 12%": the tag is only useful in the log
-			auto end = m_full.startsWith( '[' ) ? m_full.indexOf( "] " ) : -1 ;
+				m_full = QObject::tr( "Starting download..." ) ;
+			}else{
+				// Until something was downloaded the log only has version checks
+				m_full = m_started || busy || s.failed ? s.text : QObject::tr( "Ready" ) ;
 
-			if( end > 0 && end < 30 && m_full.size() > end + 2 ){
+				// "[download] 12%": the tag is only useful in the log
+				auto end = m_full.startsWith( '[' ) ? m_full.indexOf( "] " ) : -1 ;
 
-				m_full = m_full.mid( end + 2 ).trimmed() ;
+				if( end > 0 && end < 30 && m_full.size() > end + 2 ){
+
+					m_full = m_full.mid( end + 2 ).trimmed() ;
+				}
 			}
 
 			auto running = busy && s.percent >= 0 ;
@@ -326,7 +274,10 @@ namespace
 				m_bar->setValue( -1 ) ;
 			}
 
-			auto state = busy ? 0 : s.failed ? 1 : s.cancelled ? 3 : 2 ;
+			auto state = busy ? CardState::Running
+				   : s.failed ? CardState::Failed
+				   : s.cancelled ? CardState::Cancelled
+				   : CardState::Succeeded ;
 
 			if( state != m_state ){
 
@@ -336,18 +287,36 @@ namespace
 				m_pop->to( 1 ) ;
 			}
 
+			const bool showHint = m_started && state == CardState::Failed && !s.hint.isEmpty() && !showTable ;
+
+			m_hint->setText( s.hint ) ;
+			m_hint->setVisible( showHint ) ;
+
 			m_busy->to( busy || s.failed || m_started ) ;
 
-			m_folder->setVisible( m_started && state == 2 && !showTable ) ;
+			const bool succeeded = m_started && state == CardState::Succeeded && !showTable ;
+
+			m_folder->setVisible( succeeded && static_cast< bool >( m_openFolder ) ) ;
+
+			bool canOpenFile = false ;
+
+			if( succeeded && m_lastFilePath ){
+
+				const auto path = m_lastFilePath() ;
+
+				canOpenFile = !path.isEmpty() && QFileInfo::exists( path ) ;
+			}
+
+			m_openFile->setVisible( canOpenFile ) ;
 
 			auto canCopyLog = m_showLog && has && !showTable ;
-			auto canCopyErr = m_started && state == 1 && !showTable ;
+			auto canCopyErr = m_started && state == CardState::Failed && !showTable ;
 
 			m_copy->setVisible( canCopyLog || canCopyErr ) ;
 			m_copy->setToolTip( canCopyLog ? QObject::tr( "Copy log" ) : QObject::tr( "Copy error" ) ) ;
 			m_copy->setAccessibleName( canCopyLog ? QObject::tr( "Copy log" ) : QObject::tr( "Copy error" ) ) ;
 
-			m_retry->setVisible( m_started && ( state == 1 || state == 3 ) && !showTable &&
+			m_retry->setVisible( m_started && ( state == CardState::Failed || state == CardState::Cancelled ) && !showTable &&
 					     m_download.isEnabled() && !m_url.text().trimmed().isEmpty() ) ;
 
 			reportBasicProgress( busy && m_started,running ? s.percent : -1 ) ;
@@ -368,20 +337,32 @@ namespace
 		QLabel * m_icon ;
 		QLabel * m_text ;
 		QLabel * m_percent ;
+		QLabel * m_hint ;
+		QPushButton * m_openFile ;
 		QPushButton * m_folder ;
 		QPushButton * m_copy ;
 		QPushButton * m_retry ;
+		std::function< void() > m_openFolder ;
+		std::function< QString() > m_lastFilePath ;
 		Ease * m_busy ;
 		Ease * m_pop ;
 		Progress * m_bar ;
 		QString m_full ;
 		bool m_showLog = false ;
 		bool m_started = false ;
-		int m_state = -1 ;
+		CardState m_state = CardState::None ;
 	} ;
 }
 
 void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFolder )
+{
+	ShellActions a ;
+
+	a.openFolder = openFolder ;
+	buildDownloadPage( ui,a ) ;
+}
+
+void buildDownloadPage( Ui::MainWindow& ui,const ShellActions& actions )
 {
 	auto page = ui.tabBasickDownloader ;
 	auto m    = pageLayout( page ) ;
@@ -403,21 +384,93 @@ void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFo
 
 	hideWhenDisabled( ui.pbCancel ) ;
 
-	auto openPlaylist = [ &ui ]( const QString& link ){
+	QPointer< QTabWidget > tabPtr( ui.tabWidget ) ;
+	QPointer< QLineEdit > plUrlPtr( ui.lineEditPLUrl ) ;
+	QPointer< QPushButton > plGetPtr( ui.pbPLGetList ) ;
 
-		ui.tabWidget->setCurrentIndex( 2 ) ;
-		ui.lineEditPLUrl->setText( link ) ;
-		ui.lineEditPLUrl->setFocus() ;
+	auto openPlaylist = [ tabPtr,plUrlPtr,plGetPtr ]( const QString& link ){
 
-		if( ui.pbPLGetList->isEnabled() ){
+		if( !tabPtr || !plUrlPtr ){
 
-			ui.pbPLGetList->click() ;
+			return ;
+		}
+
+		tabPtr->setCurrentIndex( pageIndex( PageIndex::Playlist ) ) ;
+		plUrlPtr->setText( link ) ;
+		plUrlPtr->setFocus() ;
+
+		if( plGetPtr && plGetPtr->isEnabled() ){
+
+			plGetPtr->click() ;
 		}
 	} ;
 
 	auto field = urlField( page,ui.lineEditURL,QObject::tr( "Paste a video or music link" ),
 			       { ui.pbPasteClipboard,ui.pbBasicDownloaderPlay,ui.pbCancel,ui.pbDownload },
 			       openPlaylist ) ;
+
+	auto batchRow = new QWidget( page ) ;
+	auto br       = new QHBoxLayout( batchRow ) ;
+
+	br->setContentsMargins( 0,0,0,0 ) ;
+
+	auto batchChip = new QPushButton( batchRow ) ;
+
+	setRole( batchChip,Role::Ghost,"list-plus" ) ;
+
+	br->addWidget( batchChip ) ;
+	br->addStretch() ;
+	batchRow->hide() ;
+
+	QPointer< QLineEdit > urlEditPtr( ui.lineEditURL ) ;
+	QPointer< QLineEdit > bdUrlEditPtr( ui.lineEditBDUrl ) ;
+	QPointer< QPushButton > bdAddBtnPtr( ui.pbBDAdd ) ;
+	QPointer< QWidget > batchRowPtr( batchRow ) ;
+	QPointer< QPushButton > batchChipPtr( batchChip ) ;
+
+	auto syncBatchChip = [ urlEditPtr,batchRowPtr,batchChipPtr ](){
+
+		if( !urlEditPtr || !batchRowPtr || !batchChipPtr ){
+
+			return ;
+		}
+
+		const auto links = parseWebLinks( urlEditPtr->text() ) ;
+
+		if( links.size() > 1 ){
+
+			batchChipPtr->setText( QObject::tr( "Move %1 links to Batch" ).arg( links.size() ) ) ;
+			batchRowPtr->show() ;
+		}else{
+			batchRowPtr->hide() ;
+		}
+	} ;
+
+	QObject::connect( ui.lineEditURL,&QLineEdit::textChanged,batchRow,syncBatchChip ) ;
+	new Watch( batchRow,{ QEvent::LanguageChange },syncBatchChip ) ;
+
+	QObject::connect( batchChip,&QPushButton::clicked,batchRow,[ urlEditPtr,bdUrlEditPtr,bdAddBtnPtr,tabPtr ](){
+
+		if( !urlEditPtr || !bdUrlEditPtr || !bdAddBtnPtr || !tabPtr ){
+
+			return ;
+		}
+
+		const auto links = parseWebLinks( urlEditPtr->text() ) ;
+
+		if( links.size() > 1 ){
+
+			bdUrlEditPtr->setText( links.join( QLatin1Char( ' ' ) ) ) ;
+
+			if( bdAddBtnPtr->isEnabled() ){
+
+				bdAddBtnPtr->click() ;
+			}
+
+			urlEditPtr->clear() ;
+			tabPtr->setCurrentIndex( pageIndex( PageIndex::Batch ) ) ;
+		}
+	} ) ;
 
 	auto advanced = card( page ) ;
 	auto a        = new QVBoxLayout( advanced ) ;
@@ -429,6 +482,43 @@ void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFo
 	a->addWidget( formRow( advanced,ui.label_2,{ ui.lineEditOptions,ui.pbOptionsHistory,ui.pbOptionsDownloadOptions } ) ) ;
 
 	auto formats = formatBar( page,ui.lineEditOptions,ui.cbEngineType,ui.pbEntries,advanced ) ;
+
+	auto diskWarn = caption( QString(),page ) ;
+
+	diskWarn->hide() ;
+
+	QPointer< QLabel > diskWarnPtr( diskWarn ) ;
+	QPointer< QLineEdit > pathEditPtr( ui.lineEditConfigureDownloadPath ) ;
+
+	auto checkDisk = [ diskWarnPtr,pathEditPtr ](){
+
+		if( !diskWarnPtr || !pathEditPtr ){
+
+			return ;
+		}
+
+		const auto path = pathEditPtr->text().trimmed() ;
+
+		if( path.isEmpty() ){
+
+			diskWarnPtr->hide() ;
+			return ;
+		}
+
+		QStorageInfo info( path ) ;
+		const qint64 freeBytes = info.bytesAvailable() ;
+
+		if( info.isValid() && freeBytes > 0 && freeBytes < ( 1LL << 30 ) ){
+
+			diskWarnPtr->setText( QObject::tr( "Low disk space: %1 left" ).arg( formatByteSize( freeBytes ) ) ) ;
+			diskWarnPtr->show() ;
+		}else{
+			diskWarnPtr->hide() ;
+		}
+	} ;
+
+	new Watch( page,{ QEvent::Show },checkDisk ) ;
+	QObject::connect( ui.pbDownload,&QPushButton::clicked,page,checkDisk ) ;
 
 	ui.plainTextEditLogger->setProperty( "modern","log" ) ;
 
@@ -447,9 +537,14 @@ void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFo
 	art->setPixmap( pixmap( "download",tokens().border,84 ) ) ;
 	art->setAlignment( Qt::AlignCenter ) ;
 
-	onThemeChanged( art,[ art ](){
+	QPointer< QLabel > artPtr( art ) ;
 
-		art->setPixmap( pixmap( "download",tokens().border,84 ) ) ;
+	onThemeChanged( art,[ artPtr ](){
+
+		if( artPtr ){
+
+			artPtr->setPixmap( pixmap( "download",tokens().border,84 ) ) ;
+		}
 	} ) ;
 
 	auto steps = caption( QObject::tr( "Paste a link, pick a format, press Download" ),hero ) ;
@@ -472,11 +567,66 @@ void buildDownloadPage( Ui::MainWindow& ui,const std::function< void() >& openFo
 	styleTable( ui.bdTableWidgetList,44 ) ;
 	installPlainRows( ui.bdTableWidgetList ) ;
 
-	m->addWidget( heading( QObject::tr( "What do you want to download?" ),page ) ) ;
+	auto listBar = new QWidget( page ) ;
+	auto lb      = new QHBoxLayout( listBar ) ;
+
+	lb->setContentsMargins( 0,4,0,2 ) ;
+	lb->setSpacing( 8 ) ;
+
+	lb->addWidget( caption( QObject::tr( "Select a format below, then press Download" ),listBar ),1 ) ;
+
+	auto closeList = new QPushButton( QObject::tr( "Close" ),listBar ) ;
+
+	setRole( closeList,Role::Ghost,"x" ) ;
+
+	lb->addWidget( closeList ) ;
+
+	QPointer< QTableWidget > listTablePtr( ui.bdTableWidgetList ) ;
+	QPointer< QPushButton > cancelBtnPtr( ui.pbCancel ) ;
+
+	QObject::connect( closeList,&QPushButton::clicked,listBar,[ listTablePtr,cancelBtnPtr ](){
+
+		if( listTablePtr ){
+
+			listTablePtr->hide() ;
+		}
+
+		setBasicListOnly( cancelBtnPtr,false ) ;
+	} ) ;
+
+	showTogether( ui.bdTableWidgetList,listBar ) ;
+
+	auto headerRow = new QHBoxLayout() ;
+
+	headerRow->setContentsMargins( 0,0,0,0 ) ;
+	headerRow->setSpacing( 12 ) ;
+	headerRow->addWidget( heading( QObject::tr( "What do you want to download?" ),page ),1 ) ;
+
+	auto recentBtn = new QPushButton( QObject::tr( "Recent" ),page ) ;
+
+	setRole( recentBtn,Role::Ghost,"history" ) ;
+	recentBtn->setToolTip( QStringLiteral( "Ctrl+H" ) ) ;
+
+	QPointer< QWidget > pagePtr( page ) ;
+
+	QObject::connect( recentBtn,&QPushButton::clicked,page,[ pagePtr ](){
+
+		if( pagePtr ){
+
+			openHistoryDrawer( pagePtr->window() ) ;
+		}
+	} ) ;
+
+	headerRow->addWidget( recentBtn ) ;
+
+	m->addLayout( headerRow ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
+	m->addWidget( batchRow ) ;
 	m->addWidget( formats ) ;
-	m->addWidget( new StatusCard( page,ui,hero,openFolder ) ) ;
+	m->addWidget( diskWarn ) ;
+	m->addWidget( new StatusCard( page,ui,hero,actions ) ) ;
+	m->addWidget( listBar ) ;
 	m->addWidget( ui.bdTableWidgetList,1 ) ;
 	m->addWidget( ui.plainTextEditLogger,1 ) ;
 	m->addWidget( hero,1 ) ;

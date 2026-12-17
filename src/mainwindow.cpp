@@ -21,6 +21,8 @@
 #include "utility.h"
 #include "tabmanager.h"
 #include "modern/theme.h"
+#include "modern/extras.h"
+#include "modern/textparse.h"
 #include "modern/translate.h"
 #include "modern/motion.h"
 
@@ -29,9 +31,12 @@
 #include "themes.h"
 #include "translator.h"
 
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QStyleHints>
+#include <QUrl>
 
 #include <csignal>
 
@@ -49,12 +54,12 @@ MainWindow::MainWindow( QApplication& app,
 	m_printOutPut( args ),
 	m_tabManager( s,t,m_engines,m_logger,m_ui.get(),*this,*this,m_appName,m_printOutPut ),
 	m_settings( s ),
-	m_showTrayIcon( s.showTrayIcon() ),
-	m_shortcut( this )
+	m_showTrayIcon( s.showTrayIcon() )
 {
 	m_logger.setContext( m_tabManager.ctx() ) ;
 
 	modern::setMotion( s.smoothAnimations(),[ &s ]( bool e ){ s.setSmoothAnimations( e ) ; } ) ;
+	modern::setHistoryConfig( [ &s ](){ return s.appDataPath() ; },[ &s ](){ return s.saveModernHistory() ; } ) ;
 
 	// The old layout stays in mainwindow.ui, this moves its widgets into the new one
 	modern::ShellActions shellActions ;
@@ -64,6 +69,54 @@ MainWindow::MainWindow( QApplication& app,
 	shellActions.retryPlaylistFailed = [ this ](){ return m_tabManager.playlistDownloader().retryFailed() ; } ;
 	shellActions.clearPlaylistDone = [ this ](){ return m_tabManager.playlistDownloader().clearFinished() ; } ;
 	shellActions.setTrayTooltip = [ this ]( const QString& tip ){ m_trayIcon.setToolTip( tip ) ; } ;
+
+	// v7.0.0 ShellActions hooks
+	shellActions.importBatchList = [ this ](){ m_tabManager.batchDownloader().importFromFile() ; } ;
+	shellActions.exportBatchList = [ this ](){ m_tabManager.batchDownloader().exportToFile() ; } ;
+	shellActions.exportPlaylistList = [ this ](){ m_tabManager.playlistDownloader().exportToFile() ; } ;
+	shellActions.retryBatchRow = [ this ]( int r ){ m_tabManager.batchDownloader().retryRow( r ) ; } ;
+	shellActions.cancelBatchRow = [ this ]( int r ){ m_tabManager.batchDownloader().cancelRow( r ) ; } ;
+	shellActions.removeBatchRow = [ this ]( int r ){ m_tabManager.batchDownloader().removeRow( r ) ; } ;
+	shellActions.openBatchRow = [ this ]( int r ){
+		const auto p = m_tabManager.batchDownloader().rowFilePath( r ) ;
+		if( !p.isEmpty() ){
+			QDesktopServices::openUrl( QUrl::fromLocalFile( p ) ) ;
+		}
+	} ;
+	shellActions.revealBatchRow = [ this ]( int r ){
+		const auto p = m_tabManager.batchDownloader().rowFilePath( r ) ;
+		if( !p.isEmpty() ){
+			modern::revealInExplorer( p ) ;
+		}
+	} ;
+	shellActions.retryPlaylistRow = [ this ]( int r ){ m_tabManager.playlistDownloader().retryRow( r ) ; } ;
+	shellActions.cancelPlaylistRow = [ this ]( int r ){ m_tabManager.playlistDownloader().cancelRow( r ) ; } ;
+	shellActions.removePlaylistRow = [ this ]( int r ){ m_tabManager.playlistDownloader().removeRow( r ) ; } ;
+	shellActions.openPlaylistRow = [ this ]( int r ){
+		const auto p = m_tabManager.playlistDownloader().rowFilePath( r ) ;
+		if( !p.isEmpty() ){
+			QDesktopServices::openUrl( QUrl::fromLocalFile( p ) ) ;
+		}
+	} ;
+	shellActions.revealPlaylistRow = [ this ]( int r ){
+		const auto p = m_tabManager.playlistDownloader().rowFilePath( r ) ;
+		if( !p.isEmpty() ){
+			modern::revealInExplorer( p ) ;
+		}
+	} ;
+	shellActions.batchDownloadSelected = [ this ](){ m_tabManager.batchDownloader().downloadSelected() ; } ;
+	shellActions.playlistDownloadSelected = [ this ](){ m_tabManager.playlistDownloader().downloadSelected() ; } ;
+	shellActions.librarySetSort = [ this ]( int mode,bool asc,bool foldersFirst ){ m_tabManager.Library().setSortOptions( mode,asc,foldersFirst ) ; } ;
+	shellActions.libraryGetSort = [ this ]( int& mode,bool& asc,bool& foldersFirst ){ m_tabManager.Library().getSortOptions( mode,asc,foldersFirst ) ; } ;
+	shellActions.libraryNavigateTo = [ this ]( const QString& path ){ m_tabManager.Library().navigateTo( path ) ; } ;
+	shellActions.libraryCurrentPath = [ this ](){ return m_tabManager.Library().currentPath() ; } ;
+	shellActions.libraryRootPath = [ this ](){ return m_tabManager.Library().rootPath() ; } ;
+	shellActions.libraryTotalBytes = [ this ](){ return m_tabManager.Library().totalBytes() ; } ;
+	shellActions.basicLastFilePath = [ this ](){ return m_tabManager.basicDownloader().lastDownloadedFile() ; } ;
+	shellActions.openConfigFolder = [ &s ](){ QDesktopServices::openUrl( QUrl::fromLocalFile( s.appDataPath() ) ) ; } ;
+	shellActions.dataPath = [ &s ](){ return s.appDataPath() ; } ;
+	shellActions.saveHistoryEnabled = [ &s ](){ return s.saveModernHistory() ; } ;
+	shellActions.setSaveHistoryEnabled = [ &s ]( bool v ){ s.setSaveModernHistory( v ) ; } ;
 
 	modern::buildShell( this,m_ui.get(),shellActions ) ;
 
@@ -114,11 +167,60 @@ MainWindow::MainWindow( QApplication& app,
 
 	auto m = new QMenu( this ) ;
 
-	auto showHideAc = m->addAction( tr( "Show" ) ) ;
+	auto statusAc = m->addAction( this->tr( "Idle" ) ) ;
+	statusAc->setEnabled( false ) ;
 
-	connect( m,&QMenu::aboutToShow,this,[ this,showHideAc ](){
+	m->addSeparator() ;
 
-		showHideAc->setText( ( this->isVisible() && !this->isMinimized() ) ? tr( "Hide" ) : tr( "Show" ) ) ;
+	auto pasteDownloadAc = m->addAction( this->tr( "Paste && Download" ) ) ;
+	connect( pasteDownloadAc,&QAction::triggered,this,[ this ](){
+
+		const auto link = modern::parseWebLink( QApplication::clipboard()->text() ) ;
+
+		if( !link.isEmpty() ){
+
+			m_ui.get().lineEditURL->setText( link ) ;
+
+			if( m_ui.get().pbDownload->isEnabled() ){
+
+				m_ui.get().pbDownload->click() ;
+			}
+		}
+	} ) ;
+
+	auto pasteBatchAc = m->addAction( this->tr( "Paste to Batch" ) ) ;
+	connect( pasteBatchAc,&QAction::triggered,this,[ this ](){
+
+		const auto links = modern::parseWebLinks( QApplication::clipboard()->text() ) ;
+
+		if( !links.isEmpty() ){
+
+			m_ui.get().lineEditBDUrl->setText( links.join( ' ' ) ) ;
+
+			if( m_ui.get().pbBDAdd->isEnabled() ){
+
+				m_ui.get().pbBDAdd->click() ;
+			}
+		}
+	} ) ;
+
+	auto monitorAc = m->addAction( this->tr( "Monitor Clipboard" ) ) ;
+	monitorAc->setCheckable( true ) ;
+	connect( monitorAc,&QAction::triggered,this,[ this ]( bool checked ){
+
+		m_ui.get().cbBDMonitorClipboardContent->setChecked( checked ) ;
+	} ) ;
+
+	m->addSeparator() ;
+
+	auto showHideAc = m->addAction( this->tr( "Show" ) ) ;
+
+	connect( m,&QMenu::aboutToShow,this,[ this,statusAc,monitorAc,showHideAc ](){
+
+		const int count = modern::activeDownloadCount() ;
+		statusAc->setText( count > 0 ? this->tr( "Active downloads: %1" ).arg( count ) : this->tr( "Idle" ) ) ;
+		monitorAc->setChecked( m_ui.get().cbBDMonitorClipboardContent->isChecked() ) ;
+		showHideAc->setText( ( this->isVisible() && !this->isMinimized() ) ? this->tr( "Hide" ) : this->tr( "Show" ) ) ;
 	} ) ;
 
 	connect( showHideAc,&QAction::triggered,this,[ this ](){
@@ -127,14 +229,11 @@ MainWindow::MainWindow( QApplication& app,
 
 			this->hide() ;
 		}else{
-			this->setWindowState( this->windowState() & ~Qt::WindowMinimized ) ;
-			this->show() ;
-			this->raise() ;
-			this->activateWindow() ;
+			this->restoreAndRaise() ;
 		}
 	} ) ;
 
-	auto openDirAc = t.addAction( m,{ tr( "Open Download Folder" ),"Open Download Folder","Open Download Folder" },true ) ;
+	auto openDirAc = t.addAction( m,{ this->tr( "Open Download Folder" ),"Open Download Folder","Open Download Folder" },true ) ;
 
 	connect( openDirAc,&QAction::triggered,this,[ &s ](){
 
@@ -143,11 +242,14 @@ MainWindow::MainWindow( QApplication& app,
 
 	m->addSeparator() ;
 
-	auto ac = t.addAction( m,{ tr( "Quit" ),"Quit","Quit" },true ) ;
+	auto ac = t.addAction( m,{ this->tr( "Quit" ),"Quit","Quit" },true ) ;
 
-	connect( ac,&QAction::triggered,[ this ](){
+	connect( ac,&QAction::triggered,this,[ this ](){
 
-		this->quitApp() ;
+		if( this->confirmQuitIfRunning() ){
+
+			this->quitApp() ;
+		}
 	} ) ;
 
 	m_trayIcon.setContextMenu( m ) ;
@@ -156,6 +258,8 @@ MainWindow::MainWindow( QApplication& app,
 	auto qe = Qt::QueuedConnection ;
 
 	connect( this,&MainWindow::processEventSignal,this,&MainWindow::processEventSlot,qe ) ;
+
+	connect( &m_trayIcon,&QSystemTrayIcon::messageClicked,this,&MainWindow::restoreAndRaise ) ;
 
 	connect( &m_trayIcon,&QSystemTrayIcon::activated,[ this ]( QSystemTrayIcon::ActivationReason e ){
 
@@ -173,10 +277,7 @@ MainWindow::MainWindow( QApplication& app,
 				this->hide() ;
 			}
 		}else{
-			this->setWindowState( this->windowState() & ~Qt::WindowMinimized ) ;
-			this->show() ;
-			this->raise() ;
-			this->activateWindow() ;
+			this->restoreAndRaise() ;
 		}
 	} ) ;
 
@@ -199,7 +300,10 @@ MainWindow::MainWindow( QApplication& app,
 
 				if( QSystemTrayIcon::isSystemTrayAvailable() || ++( *counter ) >= 5 ){
 
-					m_trayIcon.show() ;
+					if( m_showTrayIcon ){
+
+						m_trayIcon.show() ;
+					}
 					trayTimer->stop() ;
 					trayTimer->deleteLater() ;
 				}
@@ -225,6 +329,12 @@ void MainWindow::showTrayIcon( bool e )
 
 void MainWindow::keyPressEvent( QKeyEvent * e )
 {
+	if( modern::hasActiveOverlay( this ) ){
+
+		QMainWindow::keyPressEvent( e ) ;
+		return ;
+	}
+
 	auto key = static_cast< Qt::Key >( e->key() ) ;
 
 	if( e->modifiers() & Qt::CTRL ){
@@ -289,10 +399,7 @@ void MainWindow::processEventSlot( const QByteArray& e )
 	// Started again without a link: the user is looking for the window
 	if( json.valid() && utility::event( json.toObject() ).url().isEmpty() ){
 
-		this->setWindowState( this->windowState() & ~Qt::WindowMinimized ) ;
-		this->show() ;
-		this->raise() ;
-		this->activateWindow() ;
+		this->restoreAndRaise() ;
 	}
 }
 
@@ -351,7 +458,33 @@ MainWindow::~MainWindow()
 	m_settings.saveMainWindowDimensions( this->window()->saveGeometry() ) ;
 }
 
-MainWindow * MainWindow::m_mainWindow ;
+void MainWindow::restoreAndRaise()
+{
+	this->setWindowState( this->windowState() & ~Qt::WindowMinimized ) ;
+	this->show() ;
+	this->raise() ;
+	this->activateWindow() ;
+}
+
+bool MainWindow::confirmQuitIfRunning()
+{
+	const auto basicRunning = modern::isBasicDownloadRunning( m_ui.get().pbCancel ) ;
+	const auto running = basicRunning || m_tabManager.batchDownloader().hasRunning() || m_tabManager.playlistDownloader().hasRunning() ;
+
+	if( running && qEnvironmentVariable( "MDM_SNAPSHOTS" ).isEmpty() ){
+
+		const auto ans = QMessageBox::question(
+			this,
+			m_appName,
+			this->tr( "Downloads are still running. Quit anyway?" ),
+			QMessageBox::Yes | QMessageBox::No,
+			QMessageBox::No ) ;
+
+		return ans == QMessageBox::Yes ;
+	}
+
+	return true ;
+}
 
 namespace
 {
@@ -369,9 +502,8 @@ bool MainWindow::consumeSignal()
 	return false ;
 }
 
-void MainWindow::setUpSignals( MainWindow * m )
+void MainWindow::setUpSignals( MainWindow * )
 {
-	m_mainWindow = m ;
 	s_pendingTerminationSignal = 0 ;
 	MainWindow::setUpSignal( SIGTERM,SIGINT ) ;
 }
@@ -395,23 +527,10 @@ void MainWindow::closeEvent( QCloseEvent * e )
 
 		this->hide() ;
 	}else{
-		auto basicRunning = m_ui.get().pbCancel->isEnabled() && !m_ui.get().pbCancel->property( "modernListOnly" ).toBool() ;
-		auto running = basicRunning || m_tabManager.batchDownloader().hasRunning() || m_tabManager.playlistDownloader().hasRunning() ;
+		if( !this->confirmQuitIfRunning() ){
 
-		if( running && qEnvironmentVariable( "MDM_SNAPSHOTS" ).isEmpty() ){
-
-			auto ans = QMessageBox::question(
-				this,
-				m_appName,
-				tr( "Downloads are still running. Quit anyway?" ),
-				QMessageBox::Yes | QMessageBox::No,
-				QMessageBox::No ) ;
-
-			if( ans != QMessageBox::Yes ){
-
-				e->ignore() ;
-				return ;
-			}
+			e->ignore() ;
+			return ;
 		}
 
 		this->quitApp() ;

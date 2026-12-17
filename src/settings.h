@@ -144,9 +144,9 @@ public:
 			void run( const QString& exe,const QStringList& args ) const ;
 			QStringList setVLCoptions( const QStringList& m ) const ;
 			QStringList m_urls ;
-			const settings::mediaPlayer::PlayerOpts& m_playerOpts ;
+			settings::mediaPlayer::PlayerOpts m_playerOpts ;
 			Logger& m_logger ;
-			const QString& m_appDataPath ;
+			QString m_appDataPath ;
 			QJsonObject m_obj ;
 			settings& m_settings ;
 			bool m_multipleItems = false ;
@@ -170,7 +170,7 @@ public:
 			return { urls,m_logger,opts,appDataPath,obj,m_settings,multipleItems } ;
 		}
 	private:
-		const std::vector< settings::mediaPlayer::PlayerOpts >& m_playerOpts ;
+		std::vector< settings::mediaPlayer::PlayerOpts > m_playerOpts ;
 		Logger& m_logger ;
 		settings& m_settings ;
 	} ;
@@ -245,6 +245,7 @@ public:
 	bool libraryShowFolderFirst() ;
 	bool libraryArrangeAscending() ;
 	bool libraryArrangeByDate() ;
+	bool libraryArrangeBySize() ;
 	bool portableVersion() ;
 	bool monitorClipboardUrl( settings::tabName ) ;
 	bool enabledHighDpiScaling() ;
@@ -259,6 +260,7 @@ public:
 	bool concurrentDownloading() ;
 	bool showMetaDataInBatchDownloader() ;
 	bool saveHistory() ;
+	bool saveModernHistory() ;
 	bool denoInFlatpakUpdated() ;
 	bool playlistDownloaderSaveHistory() ;
 	bool singleInstance() ;
@@ -302,12 +304,14 @@ public:
 	void setLibraryShowFolderFirst( bool ) ;
 	void setLibraryArrangeAscending( bool ) ;
 	void setLibraryArrangeByDate( bool ) ;
+	void setLibraryArrangeBySize( bool ) ;
 	void setAutoHideDownloadWhenCompleted( bool ) ;
 	void setCheckForUpdates( bool ) ;
 	void setDesktopNotifyOnDownloadComplete( bool ) ;
 	void setDesktopNotifyOnAllDownloadComplete( bool ) ;
 	void setUseInternalArchiveFile( bool ) ;
 	void setSaveDownloadHistory( bool ) ;
+	void setSaveModernHistory( bool ) ;
 	void clearOptionsHistory( settings::tabName,const QString& ) ;
 	void addToplaylistRangeHistory( const QString&,const QString& ) ;
 	void clearPlaylistRangeHistory( const QString& ) ;
@@ -360,12 +364,21 @@ public:
 				return !m_args.isEmpty() ;
 			}
 			void checkAvailability() const ;
+			static QStringList detectAvailability() ;
+			void setArgs( QStringList args ) const
+			{
+				m_args = std::move( args ) ;
+			}
 		private:
-			bool checkAvailability( const QStringList& ) const ;
+			static bool checkAvailability( const QStringList& ) ;
 			mutable QStringList m_args ;
 		} ;
 
 		const VLC& getVLC() const ;
+		void setVlcArgs( QStringList args ) const
+		{
+			m_vlc.setArgs( std::move( args ) ) ;
+		}
 
 		flatpakRuntimeOptions( settings& ) ;
 
@@ -423,6 +436,7 @@ private:
 	QString getOptionsHistoryTabName( settings::tabName,const QString& engineName ) ;
 	QString appDataLocation() ;
 	void clearFlatPakTemps() ;
+	static void clearFlatPakTemps( const QString& appDataPath ) ;
 
 	std::unique_ptr< QSettings > setConfig( const QString& path ) ;
 	std::vector< settings::mediaPlayer::PlayerOpts > openWith() ;
@@ -535,6 +549,7 @@ private:
 	std::unique_ptr< QSettings > m_settingsP ;
 	QSettings& m_settings ;
 	flatpakRuntimeOptions m_flatpakRuntimeOptions ;
+	std::shared_ptr< int > m_alive = std::make_shared< int >( 1 ) ;
 };
 
 #endif

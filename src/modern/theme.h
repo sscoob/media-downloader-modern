@@ -6,6 +6,8 @@
 #ifndef MODERN_THEME_H
 #define MODERN_THEME_H
 
+#include "constants.h"
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QBoxLayout>
@@ -44,6 +46,8 @@ namespace modern
 		QColor accentText ; // text drawn on top of accent
 		QColor success ;
 		QColor danger ;
+		QColor switchOff ;
+		QColor switchKnob ;
 	} ;
 
 	const Tokens& tokens() ;
@@ -100,29 +104,42 @@ namespace modern
 		std::function< int() > retryPlaylistFailed ;
 		std::function< int() > clearPlaylistDone ;
 		std::function< void( const QString& ) > setTrayTooltip ;
+
+		// v7.0.0 optional hooks
+		std::function< void() > importBatchList ;
+		std::function< void() > exportBatchList ;
+		std::function< void() > exportPlaylistList ;
+		std::function< void( int ) > retryBatchRow ;
+		std::function< void( int ) > retryPlaylistRow ;
+		std::function< void( int ) > openBatchRow ;
+		std::function< void( int ) > openPlaylistRow ;
+		std::function< void( int ) > revealBatchRow ;
+		std::function< void( int ) > revealPlaylistRow ;
+		std::function< void( int ) > removeBatchRow ;
+		std::function< void( int ) > removePlaylistRow ;
+		std::function< void( int ) > cancelBatchRow ;
+		std::function< void( int ) > cancelPlaylistRow ;
+		std::function< void() > batchDownloadSelected ;
+		std::function< void() > playlistDownloadSelected ;
+		std::function< void( int mode,bool ascending,bool foldersFirst ) > librarySetSort ;
+		std::function< void( int& mode,bool& ascending,bool& foldersFirst ) > libraryGetSort ;
+		std::function< void( const QString& ) > libraryNavigateTo ;
+		std::function< QString() > libraryCurrentPath ;
+		std::function< QString() > libraryRootPath ;
+		std::function< qint64() > libraryTotalBytes ;
+		std::function< QString() > basicLastFilePath ;
+		std::function< void() > openConfigFolder ;
+		std::function< QString() > dataPath ;
+		std::function< bool() > saveHistoryEnabled ;
+		std::function< void( bool ) > setSaveHistoryEnabled ;
 	} ;
-
-	// Per page builders. They only move existing widgets into layouts.
-	void buildDownloadPage( Ui::MainWindow&,const std::function< void() >& openFolder ) ;
-	void buildBatchPage( Ui::MainWindow&,const std::function< int() >& retryFailed,const std::function< int() >& clearDone ) ;
-	void buildPlaylistPage( Ui::MainWindow&,const std::function< int() >& retryFailed,const std::function< int() >& clearDone ) ;
-	void buildLibraryPage( Ui::MainWindow& ) ;
-	void buildSettingsPage( Ui::MainWindow& ) ;
-	void buildAboutPage( Ui::MainWindow& ) ;
-
-	// Sidebar, page header and window chrome. Calls all builders above.
-	void buildShell( QWidget * window,Ui::MainWindow&,const ShellActions& actions ) ;
-
-	// Call after Ui::MainWindow::retranslateUi
-	void retranslateShell() ;
-
-	// Row state for the download lists, set by tableWidget
-	enum { StateRole = Qt::UserRole + 101,TitleRole } ;
 
 	// Thumbnails for the download lists
 	QPixmap placeholder( const QString& icon,int width,int height,const QColor& ) ;
 	QPixmap roundedThumbnail( const QPixmap& ) ;
 	QPixmap coverThumbnail( const QPixmap&,int width,int height ) ; // fills, never stretches
 }
+
+#include "pages.h"
 
 #endif

@@ -27,6 +27,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 
 #include <cstring>
 #include <algorithm>
@@ -515,6 +517,7 @@ void settings::openUrl( const QString& e )
 
 settings::~settings()
 {
+	m_alive.reset() ;
 	this->clearFlatPakTemps() ;
 }
 
@@ -525,38 +528,70 @@ QSettings& settings::bk()
 
 void settings::init_done()
 {
+	struct InitDoneResult
+	{
+		QStringList vlcArgs ;
+	} ;
+
 	class meaw
 	{
 	public:
-		meaw( settings& s ) : m_parent( s )
+		meaw( settings * s,
+		      std::weak_ptr< int > alive,
+		      bool isWindows,
+		      bool isFlatpak,
+		      QString oldUpdatedPath,
+		      QString appDataPath ) :
+			m_parent( s ),
+			m_alive( std::move( alive ) ),
+			m_isWindows( isWindows ),
+			m_isFlatpak( isFlatpak ),
+			m_oldUpdatedPath( std::move( oldUpdatedPath ) ),
+			m_appDataPath( std::move( appDataPath ) )
 		{
 		}
-		void bg()
+		InitDoneResult bg()
 		{
-			if( utility::platformIsWindows() ){
+			InitDoneResult result ;
 
-				const auto& m = m_parent.m_options.pathToOldUpdatedVersion() ;
+			if( m_isWindows ){
 
-				if( !m.isEmpty() ){
+				if( !m_oldUpdatedPath.isEmpty() ){
 
-					QDir( m ).removeRecursively() ;
+					QDir( m_oldUpdatedPath ).removeRecursively() ;
 				}
 
-			}else if( utility::platformisFlatPak() ){
+			}else if( m_isFlatpak ){
 
-				m_parent.clearFlatPakTemps() ;
+				settings::clearFlatPakTemps( m_appDataPath ) ;
 
-				m_parent.flatpakIntance().getVLC().checkAvailability() ;
+				result.vlcArgs = flatpakRuntimeOptions::VLC::detectAvailability() ;
+			}
+
+			return result ;
+		}
+		void fg( InitDoneResult&& result )
+		{
+			if( !m_alive.expired() && m_parent && !result.vlcArgs.isEmpty() ){
+
+				m_parent->m_flatpakRuntimeOptions.setVlcArgs( std::move( result.vlcArgs ) ) ;
 			}
 		}
-		void fg()
-		{
-		}
 	private:
-		settings& m_parent ;
+		settings * m_parent ;
+		std::weak_ptr< int > m_alive ;
+		bool m_isWindows ;
+		bool m_isFlatpak ;
+		QString m_oldUpdatedPath ;
+		QString m_appDataPath ;
 	} ;
 
-	utils::qthread::run( meaw( *this ) ) ;
+	utils::qthread::run( meaw( this,
+				   m_alive,
+				   utility::platformIsWindows(),
+				   utility::platformisFlatPak(),
+				   m_options.pathToOldUpdatedVersion(),
+				   m_appDataPath ) ) ;
 }
 
 void settings::setTabNumber( int s )
@@ -859,6 +894,16 @@ bool settings::saveHistory()
 	return this->getOption( "SaveHistory",true ) ;
 }
 
+bool settings::saveModernHistory()
+{
+	return this->getOption( "SaveModernHistory",true ) ;
+}
+
+void settings::setSaveModernHistory( bool e )
+{
+	m_settings.setValue( "SaveModernHistory",e ) ;
+}
+
 bool settings::denoInFlatpakUpdated()
 {
 	return this->getOption( "denoInFlatpakUpdated",false ) ;
@@ -933,10 +978,8 @@ void settings::setOpenWith( const QString& e )
 }
 
 settings::mediaPlayer settings::openWith( Logger& logger )
-{	
-	static auto s = this->openWith() ;
-
-	return { *this,s,logger } ;
+{
+	return { *this,this->openWith(),logger } ;
 }
 
 std::vector< settings::mediaPlayer::PlayerOpts > settings::openWith()
@@ -971,24 +1014,30 @@ std::vector< settings::mediaPlayer::PlayerOpts > settings::openWith()
 		return QString::compare( p.name,name,Qt::CaseInsensitive ) == 0 ;
 	} ) ;
 
-	if( it == ss.end() ){
+	auto configuredPath = util::join( m,1,":" ) ;
+	QString resolvedPath ;
 
-		if( utility::platformIsWindows() ){
+	if( utility::platformIsWindows() ){
 
-			auto mm = util::join( m,1,":" ) ;
+		if( QFile::exists( configuredPath ) ){
 
-			if( QFile::exists( mm ) ){
-
-				ss.insert( ss.begin(),{ mm,name } ) ;
-			}
-		}else{
-			mm = QStandardPaths::findExecutable( util::join( m,1,":" ) ) ;
-
-			if( !mm.isEmpty() ){
-
-				ss.insert( ss.begin(),{ mm,name } ) ;
-			}
+			resolvedPath = configuredPath ;
 		}
+	}else{
+		resolvedPath = QStandardPaths::findExecutable( configuredPath ) ;
+	}
+
+	if( !resolvedPath.isEmpty() ){
+
+		if( it != ss.end() ){
+
+			ss.erase( it ) ;
+		}
+
+		ss.insert( ss.begin(),{ resolvedPath,name } ) ;
+	}else if( it != ss.end() ){
+
+		std::rotate( ss.begin(),it,it + 1 ) ;
 	}
 
 	return ss ;
@@ -1156,6 +1205,11 @@ void settings::setLibraryArrangeByDate( bool e )
 	m_settings.setValue( "LibraryArrangeByDate",e ) ;
 }
 
+void settings::setLibraryArrangeBySize( bool e )
+{
+	m_settings.setValue( "LibraryArrangeBySize",e ) ;
+}
+
 bool settings::libraryShowFolderFirst()
 {
 	return this->getOption( "LibraryShowFolderFirst",true ) ;
@@ -1169,6 +1223,11 @@ bool settings::libraryArrangeAscending()
 bool settings::libraryArrangeByDate()
 {
 	return this->getOption( "LibraryArrangeByDate",true ) ;
+}
+
+bool settings::libraryArrangeBySize()
+{
+	return this->getOption( "LibraryArrangeBySize",false ) ;
 }
 
 bool settings::enabledHighDpiScaling()
@@ -1199,7 +1258,7 @@ QStringList settings::localizationLanguages()
 		if( !it.startsWith( "qt_" ) && it.endsWith( ".qm" ) ){
 
 			auto name = it ;
-			name.remove( ".qm" ) ;
+			name.chop( 3 ) ;
 
 			m.append( name ) ;
 		}
@@ -1314,15 +1373,20 @@ void settings::setWindowDimensions( const QString& window,const QString& dimenst
 
 void settings::clearFlatPakTemps()
 {
+	settings::clearFlatPakTemps( m_appDataPath ) ;
+}
+
+void settings::clearFlatPakTemps( const QString& appDataPath )
+{
 	if( utility::platformisFlatPak() ){
 
-		auto ee = m_appDataPath + "tmp" ;
+		auto ee = QDir( appDataPath ).filePath( "tmp" ) ;
 
 		directoryManager::readAll( ee ).forEachFile( [ & ]( const QString& e ){
 
 			if( e.endsWith( ".m3u8" ) ){
 
-				QFile::remove( ee + "/" + e ) ;
+				QFile::remove( QDir( ee ).filePath( e ) ) ;
 			}
 		} ) ;
 	}
@@ -1607,7 +1671,9 @@ void settings::mediaPlayer::action::operator()() const
 
 			auto m = m_settings.tmpFile( m_appDataPath,urls ) ;
 
-			QFile ff( m ) ;
+			QDir().mkpath( QFileInfo( m ).absolutePath() ) ;
+
+			QSaveFile ff( m ) ;
 
 			if( ff.open( QIODevice::WriteOnly ) ){
 
@@ -1621,11 +1687,12 @@ void settings::mediaPlayer::action::operator()() const
 					aa += "#EXTINF:" + duration + ", " + title + "\n" ;
 				}
 
-				ff.write( aa + urls.toUtf8() + "\n" ) ;
+				const QByteArray payload = aa + urls.toUtf8() + "\n" ;
 
-				ff.close() ;
+				if( ff.write( payload ) == payload.size() && ff.commit() ){
 
-				QDesktopServices::openUrl( QUrl::fromLocalFile( m ) ) ;
+					QDesktopServices::openUrl( QUrl::fromLocalFile( m ) ) ;
+				}
 			}
 		}
 
@@ -1693,15 +1760,36 @@ const settings::flatpakRuntimeOptions::VLC& settings::flatpakRuntimeOptions::get
 	return m_vlc ;
 }
 
+QStringList settings::flatpakRuntimeOptions::VLC::detectAvailability()
+{
+	const QStringList hostVlc{ "--host","vlc" } ;
+
+	if( VLC::checkAvailability( hostVlc ) ){
+
+		return hostVlc ;
+	}
+
+	const QStringList flatpakVlc{ "--host","flatpak","run","org.videolan.VLC" } ;
+
+	if( VLC::checkAvailability( flatpakVlc ) ){
+
+		return flatpakVlc ;
+	}
+
+	return {} ;
+}
+
 void settings::flatpakRuntimeOptions::VLC::checkAvailability() const
 {
-	if( this->checkAvailability( { "--host","vlc" } ) ){
+	auto args = VLC::detectAvailability() ;
 
-		this->checkAvailability( { "--host","flatpak","run","org.videolan.VLC" } ) ;
+	if( !args.isEmpty() ){
+
+		m_args = std::move( args ) ;
 	}
 }
 
-bool settings::flatpakRuntimeOptions::VLC::checkAvailability( const QStringList& e ) const
+bool settings::flatpakRuntimeOptions::VLC::checkAvailability( const QStringList& e )
 {
 	QProcess exe ;
 
@@ -1709,12 +1797,5 @@ bool settings::flatpakRuntimeOptions::VLC::checkAvailability( const QStringList&
 
 	exe.waitForFinished() ;
 
-	if( exe.exitCode() == 0 && exe.exitStatus() == QProcess::ExitStatus::NormalExit ){
-
-		m_args = e ;
-
-		return false ;
-	}else{
-		return true ;
-	}
+	return exe.exitCode() == 0 && exe.exitStatus() == QProcess::ExitStatus::NormalExit ;
 }

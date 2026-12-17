@@ -1,3 +1,42 @@
+Media Downloader Modern 7.0.0
+ - Flagship features:
+   * Command Palette (Ctrl+K) with fuzzy search across navigation, theme switching, clipboard
+     actions, download controls, and settings, plus a sidebar Commands trigger.
+   * Clip & subs smart drawer on Download, Batch, and Playlist for timestamp trimming
+     (mm:ss / hh:mm:ss) and subtitle downloading without hand-typing yt-dlp flags.
+   * Batch & Playlist Pro: live search bar (Ctrl+F), All/Active/Failed/Done status filter pills,
+     import/export link lists, clipboard Auto-catch toggle, and per-card hover quick actions
+     (Retry / Open / Remove / Cancel).
+   * Library Pro: folder breadcrumbs, file-type filter chips (All/Video/Audio/Folders), sort
+     menu (Newest/Oldest, Name A-Z/Z-A, Largest/Smallest, Folders first), total size readout,
+     rich card metadata (size + date + type icon), and Show in Explorer / Copy path actions.
+   * Recent Downloads drawer (Ctrl+H) with search, copy-link, open-file, and clear-history
+     controls, backed by persistent JSON history.
+ - UX & polish upgrades:
+   * Download page: one-click Open file button when complete, plain-English error hints for
+     common failures (404, 403/private, geo-block, missing ffmpeg, etc.), multi-link "Move N
+     links to Batch" prompt, format-list header, Recent button, and low-disk-space warning.
+   * Settings page: live "Find a setting" search (Ctrl+F), unsaved-changes indicator, live free
+     disk space readout under Save to, and instant theme/language retranslation without restart.
+   * Tray & shell: upgraded system tray menu, live multi-count sidebar badge pill, full RTL
+     support, focus-trapped overlays, zero-idle-CPU animations, and crisp ampersand/menu button
+     rendering.
+   * Full localization: 100+ new strings translated across all 17 languages (230 keys validated).
+ - Modular refactor & codebase cleanup:
+   * Split modern UI contracts and helpers into constants.h, textparse.h/.cpp, pages.h,
+     extras.h, activity.cpp, palette.cpp, and history.cpp, eliminating fragile findChild lookups
+     and raw-pointer lifetime hazards with QPointer guards.
+ - Core, engine & platform bug fixes (100+ verified issues):
+   * Core & downloaders: stable row UIDs in TableWidget to prevent stale-row crashes,
+     Batch/Playlist queue state-machine fixes, atomic QSaveFile config writes, Windows \\?\
+     path handling, Pure Dark first-run/theme index fixes, and Library UAF/cache safety.
+   * Utils, network & IPC: thread-safety fixes in utils/threads.hpp and networkAccess,
+     single_instance IPC framing/race fixes, Win32 process/console handling, proxy IPv6
+     parsing, and CLI/history hardening.
+   * Engines & runtimes: yt-dlp incremental filter cursor and remux slicing, wget/wget2 OOB and
+     async races, aria2c/gallery-dl/ffmpeg/svtplay-dl/quickjs-ng/deno/getsauce/you-get fixes.
+
+
 Media Downloader Modern 6.4.0
  - Core safety & stability fixes:
    * Fix versionInfo null dereference, infinite auto-update retry loop, and bypassed AutoUpdate

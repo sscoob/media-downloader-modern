@@ -30,6 +30,11 @@ void tableWidget::setDownloadingOptions( tableWidget::type type,
 					 const QString& mm,
 					 const QString& title )
 {
+	if( !this->validRow( row ) ){
+
+		return ;
+	}
+
 	auto optionName = [ & ](){
 
 		if( type == tableWidget::type::DownloadOptions ){
@@ -225,7 +230,17 @@ bool tableWidget::compare( const QString& a,const QString& b,bool ascending )
 
 void tableWidget::replace( tableWidget::entry e,int r,sizeHint s )
 {
+	if( !this->validRow( r ) || r >= m_table.rowCount() ){
+
+		return ;
+	}
+
 	auto row = static_cast< size_t >( r ) ;
+
+	if( e.uid == 0 ){
+
+		e.uid = m_items[ row ].uid ? m_items[ row ].uid : m_nextUid++ ;
+	}
 
 	m_items[ row ] = e.move() ;
 
@@ -237,18 +252,26 @@ void tableWidget::replace( tableWidget::entry e,int r,sizeHint s )
 
 	auto item = m_table.item( r,1 ) ;
 
-	if( s.valid() ){
+	if( item ){
 
-		item->setSizeHint( s.value() ) ;
+		if( s.valid() ){
+
+			item->setSizeHint( s.value() ) ;
+		}
+
+		item->setText( m_items[ row ].uiText ) ;
 	}
-
-	item->setText( m_items[ row ].uiText ) ;
 
 	this->updateModernRoles( r ) ;
 }
 
 void tableWidget::updateModernRoles( int row )
 {
+	if( !this->validRow( row ) ){
+
+		return ;
+	}
+
 	auto item = m_table.item( row,1 ) ;
 
 	if( item ){
@@ -257,11 +280,31 @@ void tableWidget::updateModernRoles( int row )
 
 		item->setData( modern::StateRole,m.runningState ) ;
 		item->setData( modern::TitleRole,m.title.trimmed().isEmpty() ? m.url : m.title ) ;
+		item->setData( modern::UrlRole,m.url ) ;
+		item->setData( modern::LogIdRole,m.id ) ;
+
+		QString filePath ;
+
+		for( auto it = m.fileNames.rbegin() ; it != m.fileNames.rend() ; ++it ){
+
+			if( !it->isEmpty() ){
+
+				filePath = QString::fromUtf8( *it ) ;
+				break ;
+			}
+		}
+
+		item->setData( modern::FilePathRole,filePath ) ;
 	}
 }
 
 void tableWidget::replace( const QJsonArray& array,int row )
 {
+	if( !this->validRow( row ) ){
+
+		return ;
+	}
+
 	m_items[ static_cast< size_t >( row ) ].mediaProperties = array ;
 }
 
@@ -283,6 +326,11 @@ int tableWidget::addRow()
 
 int tableWidget::addItem( tableWidget::entry e,tableWidget::sizeHint s )
 {
+	if( e.uid == 0 ){
+
+		e.uid = m_nextUid++ ;
+	}
+
 	auto row = m_table.rowCount() ;
 
 	if( e.showFirst && row ){
@@ -305,7 +353,7 @@ int tableWidget::addItem( tableWidget::entry e,tableWidget::sizeHint s )
 
 	m_table.insertRow( row ) ;
 
-	const auto& entry = m_items[ row ] ;
+	const auto& entry = m_items[ static_cast< size_t >( row ) ] ;
 
 	auto label = new QLabel() ;
 	label->setAlignment( Qt::AlignHCenter | Qt::AlignVCenter ) ;
@@ -331,6 +379,11 @@ int tableWidget::addItem( tableWidget::entry e,tableWidget::sizeHint s )
 
 void tableWidget::setStateAsRunning( int row,bool runningRecursively )
 {
+	if( !this->validRow( row ) ){
+
+		return ;
+	}
+
 	auto& m              = this->item( row ) ;
 	m.runningState       = reportFinished::finishedStatus::running() ;
 	m.runningRecursively = runningRecursively ;
@@ -340,6 +393,11 @@ void tableWidget::setStateAsRunning( int row,bool runningRecursively )
 
 void tableWidget::setRunningState( const QString& s,int row )
 {
+	if( !this->validRow( row ) ){
+
+		return ;
+	}
+
 	auto& m              = this->item( row ) ;
 	m.runningState       = s ;
 	m.runningRecursively = false ;
@@ -349,21 +407,41 @@ void tableWidget::setRunningState( const QString& s,int row )
 
 bool tableWidget::isRunning( int row ) const
 {
+	if( !this->validRow( row ) ){
+
+		return false ;
+	}
+
 	return reportFinished::finishedStatus::isRunning( *this,row  ) ;
 }
 
 bool tableWidget::finishedWithSuccess( int row ) const
 {
+	if( !this->validRow( row ) ){
+
+		return false ;
+	}
+
 	return reportFinished::finishedStatus::finishedWithSuccess( *this,row ) ;
 }
 
 bool tableWidget::runningOrFinishedWithSuccess( int row ) const
 {
+	if( !this->validRow( row ) ){
+
+		return false ;
+	}
+
 	return this->isRunning( row ) || this->finishedWithSuccess( row ) ;
 }
 
 int tableWidget::nextAvailableEntryToDownload( int row ) const
 {
+	if( row < 0 ){
+
+		row = 0 ;
+	}
+
 	for( ; row < m_table.rowCount() ; row++ ){
 
 		if( !this->runningOrFinishedWithSuccess( row ) ){
@@ -483,7 +561,10 @@ void tableWidget::selectLast()
 
 void tableWidget::selectRow( int row )
 {
-	m_table.setCurrentCell( row,m_table.columnCount() - 1 ) ;
+	if( row >= 0 && row < m_table.rowCount() && m_table.columnCount() > 0 ){
+
+		m_table.setCurrentCell( row,m_table.columnCount() - 1 ) ;
+	}
 }
 
 void tableWidget::setEnabled( bool e )
@@ -498,6 +579,11 @@ int tableWidget::currentRow() const
 
 void tableWidget::removeRow( int s )
 {
+	if( !this->validRow( s ) || s >= m_table.rowCount() ){
+
+		return ;
+	}
+
 	m_table.removeRow( s ) ;
 	m_items.erase( m_items.begin() + s ) ;
 }
@@ -515,6 +601,11 @@ void tableWidget::removeAllSelected()
 
 void tableWidget::hideRow( int row )
 {
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return ;
+	}
+
 	m_table.hideRow( row ) ;
 
 	for( int i = row + 1 ; i < m_table.rowCount() ; i++ ){
@@ -603,17 +694,34 @@ bool tableWidget::noneAreRunning()
 
 bool tableWidget::rowIsVisible( int row )
 {
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return false ;
+	}
+
 	return !m_table.isRowHidden( row ) ;
 }
 
 bool tableWidget::isRowHidden( int row )
 {
+	if( row < 0 || row >= m_table.rowCount() ){
+
+		return false ;
+	}
+
 	return m_table.isRowHidden( row ) ;
 }
 
 bool tableWidget::rowIsSelected( int row )
 {
-	return m_table.item( row,m_table.columnCount() - 1 )->isSelected() ;
+	if( row < 0 || row >= m_table.rowCount() || m_table.columnCount() <= 0 ){
+
+		return false ;
+	}
+
+	auto it = m_table.item( row,m_table.columnCount() - 1 ) ;
+
+	return it && it->isSelected() ;
 }
 
 bool tableWidget::containsHiddenRows()
@@ -675,6 +783,11 @@ QString tableWidget::completeProgress( int firstRow )
 	int notStarted = 0 ;
 	int rowCount = 0 ;
 
+	if( firstRow < 0 ){
+
+		firstRow = 0 ;
+	}
+
 	for( int i = firstRow ; i < m_table.rowCount() ; i++ ){
 
 		rowCount++ ;
@@ -728,7 +841,13 @@ tableWidget::tableWidget( QTableWidget& t,const QFont&,int init,Qt::Alignment tA
 
 QTableWidgetItem& tableWidget::item( int row,int column ) const
 {
-	return *m_table.item( row,column ) ;
+	if( auto it = m_table.item( row,column ) ){
+
+		return *it ;
+	}
+
+	static QTableWidgetItem dummy ;
+	return dummy ;
 }
 
 QTableWidget& tableWidget::get()

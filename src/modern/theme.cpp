@@ -14,13 +14,20 @@
 #include <QHeaderView>
 #include <QImageReader>
 #include <QBuffer>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QMainWindow>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
+#include <QTimer>
 #include <QVector>
+
+#include <algorithm>
+#include <cmath>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -50,10 +57,34 @@ namespace
 
 	QVector< ThemeListener > g_themeListeners ;
 	QVector< QPointer< QWidget > > g_overlays ;
+	QHash< QString,QPixmap > g_pixmapCache ;
 
 	QColor mix( const QColor& a,const QColor& b,qreal t )
 	{
 		return blend( a,b,t ) ;
+	}
+
+	qreal luminance( const QColor& c )
+	{
+		auto lin = []( qreal v ){
+
+			return v <= 0.03928 ? v / 12.92 : std::pow( ( v + 0.055 ) / 1.055,2.4 ) ;
+		} ;
+
+		return 0.2126 * lin( c.redF() ) + 0.7152 * lin( c.greenF() ) + 0.0722 * lin( c.blueF() ) ;
+	}
+
+	qreal contrastRatio( const QColor& a,const QColor& b )
+	{
+		auto l1 = luminance( a ) ;
+		auto l2 = luminance( b ) ;
+
+		if( l1 < l2 ){
+
+			std::swap( l1,l2 ) ;
+		}
+
+		return ( l1 + 0.05 ) / ( l2 + 0.05 ) ;
 	}
 
 	Tokens darkTokens()
@@ -74,6 +105,18 @@ namespace
 		t.accentText  = QColor( 0x12,0x0A,0x06 ) ;
 		t.success     = QColor( 0x3D,0xD6,0x8C ) ;
 		t.danger      = QColor( 0xFF,0x6B,0x6B ) ;
+		t.switchOff   = QColor( 0x7C,0x7C,0x82 ) ;
+		t.switchKnob  = Qt::white ;
+		return t ;
+	}
+
+	Tokens pureDarkTokens()
+	{
+		auto t        = darkTokens() ;
+		t.window      = Qt::black ;
+		t.sidebar     = Qt::black ;
+		t.switchOff   = QColor( 0x7C,0x7C,0x82 ) ;
+		t.switchKnob  = Qt::white ;
 		return t ;
 	}
 
@@ -95,6 +138,8 @@ namespace
 		t.accentText  = QColor( 0x12,0x0A,0x06 ) ;
 		t.success     = QColor( 0x17,0x7F,0x4B ) ;
 		t.danger      = QColor( 0xC9,0x2A,0x2A ) ;
+		t.switchOff   = QColor( 0x7C,0x7C,0x82 ) ;
+		t.switchKnob  = Qt::white ;
 		return t ;
 	}
 
@@ -106,19 +151,26 @@ namespace
 
 		auto t = window.lightness() < text.lightness() ? darkTokens() : lightTokens() ;
 
-		t.window   = window ;
-		t.text     = text ;
-		t.sidebar  = mix( window,text,0.03 ) ;
-		t.surface  = mix( window,text,0.05 ) ;
-		t.field    = p.color( QPalette::Base ) == window ? mix( window,text,0.08 ) : p.color( QPalette::Base ) ;
-		t.hover    = mix( window,text,0.13 ) ;
-		t.border   = mix( window,text,0.17 ) ;
-		t.muted    = mix( window,text,0.65 ) ;
-		t.disabled = mix( t.window,t.muted,0.6 ) ;
-		t.accent   = p.color( QPalette::Highlight ) ;
+		t.window     = window ;
+		t.text       = text ;
+		t.sidebar    = mix( window,text,0.03 ) ;
+		t.surface    = mix( window,text,0.05 ) ;
+		t.field      = p.color( QPalette::Base ) == window ? mix( window,text,0.08 ) : p.color( QPalette::Base ) ;
+		t.hover      = mix( window,text,0.13 ) ;
+		t.border     = mix( window,text,0.17 ) ;
+		t.muted      = mix( window,text,0.65 ) ;
+		t.disabled   = mix( t.window,t.muted,0.6 ) ;
+		t.accent     = p.color( QPalette::Highlight ) ;
+		t.switchOff  = QColor( 0x7C,0x7C,0x82 ) ;
+		t.switchKnob = Qt::white ;
 
 		t.accentHover = t.dark ? t.accent.lighter( 115 ) : t.accent.darker( 110 ) ;
 		t.accentText  = p.color( QPalette::HighlightedText ) ;
+
+		if( contrastRatio( t.accent,t.accentText ) < 4.5 ){
+
+			t.accentText = luminance( t.accent ) > 0.179 ? QColor( 0x12,0x0A,0x06 ) : Qt::white ;
+		}
 
 		return t ;
 	}
@@ -163,12 +215,13 @@ namespace
 	{
 		QString s = R"(
 * { outline: 0; }
-QMainWindow, QWidget#centralWidget, logWindow { background: @window; }
+QMainWindow, QWidget[modern="host"], logWindow { background: @window; }
 QToolTip { color: @text; background: @surface; border: 1px solid @border; padding: 6px 8px; }
 
 QTabWidget::pane { border: 0; background: transparent; }
 
 QFrame[modern="sidebar"] { background: @sidebar; border: 0; border-right: 1px solid @border; }
+QFrame[modern="sidebar"][rtl="true"] { border-right: none; border-left: 1px solid @border; }
 QFrame[modern="card"] { background: @surface; border: 1px solid @border; border-radius: 14px; }
 QFrame[modern="dialog"] { background: @surface; border: 1px solid @border; border-radius: 18px; }
 QFrame[modern="sheet"] { background: @window; border: 0; }
@@ -197,7 +250,7 @@ QTextBrowser { background: transparent; border: 0; }
 
 QComboBox { padding: 0 12px; min-height: 36px; }
 QComboBox::drop-down { border: 0; width: 30px; }
-QComboBox::down-arrow { image: url(:/modern/chevron-ui.svg); width: 16px; height: 16px; }
+QComboBox::down-arrow { image: none; width: 0px; height: 0px; }
 QComboBox QAbstractItemView { background: @surface; border: 1px solid @border; border-radius: 10px; padding: 4px;
 	selection-background-color: @hover; selection-color: @text; }
 QComboBox QAbstractItemView::item { min-height: 32px; padding: 0 8px; border-radius: 7px; }
@@ -211,6 +264,7 @@ QPushButton[modern="chip"] { min-height: 32px; padding: 0 14px; }
 QPushButton[modern="nav"] { min-height: 40px; padding: 0; }
 QPushButton::menu-indicator { image: none; width: 0; }
 QPushButton[hasMenu="true"] { padding-right: 30px; }
+QPushButton[hasMenu="true"][rtl="true"] { padding-right: 14px; padding-left: 30px; }
 
 QCheckBox, QRadioButton { background: transparent; spacing: 10px; min-height: 28px; color: @text; }
 QCheckBox::indicator { width: 38px; height: 22px; }
@@ -285,9 +339,23 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 		}
 	}
 
-	void apply( const Relabel& e )
+	void apply( Relabel& e )
 	{
-		if( e.widget && textOf( e.widget ) == e.english ){
+		if( !e.widget ){
+
+			return ;
+		}
+
+		const auto current = textOf( e.widget ) ;
+
+		if( current == e.english ){
+
+			const auto key = e.widget->property( prop::sourceKey ).toByteArray() ;
+
+			if( !key.isEmpty() ){
+
+				e.better = QObject::tr( key.constData() ) ;
+			}
 
 			if( auto a = qobject_cast< QAbstractButton * >( e.widget.data() ) ){
 
@@ -297,6 +365,9 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 
 				b->setText( e.better ) ;
 			}
+		}else if( !current.isEmpty() ){
+
+			e.better = current ;
 		}
 	}
 
@@ -377,6 +448,13 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 				this->update() ;
 			} ) ;
 		}
+		~Scrim() override
+		{
+			if( qApp ){
+
+				qApp->removeEventFilter( this ) ;
+			}
+		}
 		void setDialog( QFrame * e )
 		{
 			m_dialog = e ;
@@ -400,6 +478,11 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 
 			this->setAttribute( Qt::WA_TransparentForMouseEvents,!e ) ;
 
+			if( e ){
+
+				m_prevFocus = QApplication::focusWidget() ;
+			}
+
 			m_dialog->setVisible( e ) ;
 
 			if( e ){
@@ -407,10 +490,160 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 				this->show() ;
 				this->raise() ;
 
+				if( qApp ){
+
+					qApp->installEventFilter( this ) ;
+				}
+
 				reveal( m_dialog,18 ) ;
+
+				QPointer< QFrame > dialog( m_dialog ) ;
+
+				QTimer::singleShot( 0,m_dialog,[ this,dialog ](){
+
+					if( !m_open || !dialog || !dialog->isVisible() ){
+
+						return ;
+					}
+
+					auto fw = QApplication::focusWidget() ;
+
+					if( fw && ( fw == dialog || dialog->isAncestorOf( fw ) ) ){
+
+						return ;
+					}
+
+					QWidget * target = nullptr ;
+
+					for( auto le : dialog->findChildren< QLineEdit * >() ){
+
+						if( le->isVisible() && le->isEnabled() && !le->isReadOnly() && le->focusPolicy() != Qt::NoFocus ){
+
+							target = le ;
+							break ;
+						}
+					}
+
+					if( !target ){
+
+						for( auto btn : dialog->findChildren< QAbstractButton * >() ){
+
+							if( btn->isVisible() && btn->isEnabled() && btn->focusPolicy() != Qt::NoFocus ){
+
+								target = btn ;
+								break ;
+							}
+						}
+					}
+
+					if( target ){
+
+						target->setFocus( Qt::OtherFocusReason ) ;
+					}
+				} ) ;
+			}else{
+
+				if( qApp ){
+
+					qApp->removeEventFilter( this ) ;
+				}
+
+				if( m_prevFocus && m_prevFocus->isVisible() && m_prevFocus->isEnabled() ){
+
+					m_prevFocus->setFocus( Qt::OtherFocusReason ) ;
+				}
+
+				m_prevFocus.clear() ;
 			}
 
 			m_shade->to( e ) ;
+		}
+		bool eventFilter( QObject * o,QEvent * e ) override
+		{
+			if( !m_open || !this->isVisible() || !m_dialog || e->type() != QEvent::KeyPress ){
+
+				return false ;
+			}
+
+			auto ke = static_cast< QKeyEvent * >( e ) ;
+
+			if( ke->key() != Qt::Key_Tab && ke->key() != Qt::Key_Backtab ){
+
+				return false ;
+			}
+
+			if( ke->modifiers() & ( Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier ) ){
+
+				return false ;
+			}
+
+			if( QApplication::activePopupWidget() || QApplication::activeModalWidget() ){
+
+				return false ;
+			}
+
+			auto w = qobject_cast< QWidget * >( o ) ;
+
+			if( !w || w->window() != this->window() ){
+
+				return false ;
+			}
+
+			const bool forward = ( ke->key() == Qt::Key_Tab ) && !( ke->modifiers() & Qt::ShiftModifier ) ;
+
+			QVector< QWidget * > chain ;
+			QWidget * cur = m_dialog ;
+
+			for( int guard = 0 ; cur && guard < 512 ; ++guard ){
+
+				if( cur != m_dialog && m_dialog->isAncestorOf( cur ) ){
+
+					if( cur->isVisibleTo( m_dialog ) && cur->isEnabled() && ( cur->focusPolicy() & Qt::TabFocus ) == Qt::TabFocus ){
+
+						chain.push_back( cur ) ;
+					}
+				}
+
+				cur = cur->nextInFocusChain() ;
+
+				if( cur == m_dialog ){
+
+					break ;
+				}
+			}
+
+			if( !chain.isEmpty() ){
+
+				auto fw = QApplication::focusWidget() ;
+				int idx = chain.indexOf( fw ) ;
+
+				if( idx < 0 && fw ){
+
+					for( int i = 0 ; i < chain.size() ; ++i ){
+
+						if( chain[ i ]->focusProxy() == fw || chain[ i ]->isAncestorOf( fw ) ){
+
+							idx = i ;
+							break ;
+						}
+					}
+				}
+
+				int nextIdx = 0 ;
+
+				if( idx >= 0 ){
+
+					nextIdx = forward ? ( idx + 1 ) % chain.size() : ( idx - 1 + chain.size() ) % chain.size() ;
+				}else{
+
+					nextIdx = forward ? 0 : chain.size() - 1 ;
+				}
+
+				chain[ nextIdx ]->setFocus( forward ? Qt::TabFocusReason : Qt::BacktabFocusReason ) ;
+			}
+
+			ke->accept() ;
+			return true ;
 		}
 	protected:
 		void paintEvent( QPaintEvent * ) override
@@ -434,6 +667,7 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 	private:
 		QFrame * m_dialog = nullptr ;
 		QPointer< QAbstractButton > m_cancel ;
+		QPointer< QWidget > m_prevFocus ;
 		Ease * m_shade ;
 		bool m_open = false ;
 	} ;
@@ -451,6 +685,11 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 	protected:
 		void sync() override
 		{
+			if( !m_page || !m_trigger ){
+
+				return ;
+			}
+
 			m_sheet->setGeometry( m_page->rect() ) ;
 
 			m_scrim->open( !m_trigger->isHidden() ) ;
@@ -489,12 +728,12 @@ void applyTheme( QApplication& app,const QString& name,bool customized,const QSt
 
 	}else if( name == "Pure Dark" ){
 
-		g_tokens = darkTokens() ;
-		g_tokens.window  = Qt::black ;
-		g_tokens.sidebar = Qt::black ;
+		g_tokens = pureDarkTokens() ;
 	}else{
 		g_tokens = fromPalette( app.palette() ) ;
 	}
+
+	g_pixmapCache.clear() ;
 
 	setPalette( app,g_tokens ) ;
 
@@ -621,6 +860,19 @@ void applyWindowChrome( QWidget * window )
 		return ;
 	}
 
+	if( auto mw = qobject_cast< QMainWindow * >( window ) ){
+
+		if( auto cw = mw->centralWidget() ){
+
+			if( cw->property( prop::modern ).toString() != QLatin1String( "host" ) ){
+
+				cw->setProperty( prop::modern,"host" ) ;
+				cw->style()->unpolish( cw ) ;
+				cw->style()->polish( cw ) ;
+			}
+		}
+	}
+
 #ifdef Q_OS_WIN
 	auto hwnd = reinterpret_cast< HWND >( window->winId() ) ;
 
@@ -644,14 +896,11 @@ QPixmap pixmap( const QString& name,const QColor& color,int size )
 	// Rendered large enough for every common display scale
 	auto scale = qApp ? qMax( 1.0,qApp->devicePixelRatio() ) : 1.0 ;
 
-	// Buttons ask for their icon on every frame
-	static QHash< QString,QPixmap > cache ;
+	auto key = name + color.name( QColor::HexArgb ) + QString::number( size ) + "@" + QString::number( scale ) ;
 
-	auto key = name + color.name() + QString::number( size ) + "@" + QString::number( scale ) ;
+	auto it = g_pixmapCache.constFind( key ) ;
 
-	auto it = cache.constFind( key ) ;
-
-	if( it != cache.constEnd() ){
+	if( it != g_pixmapCache.constEnd() ){
 
 		return it.value() ;
 	}
@@ -677,7 +926,7 @@ QPixmap pixmap( const QString& name,const QColor& color,int size )
 
 	m.setDevicePixelRatio( scale ) ;
 
-	cache.insert( key,m ) ;
+	g_pixmapCache.insert( key,m ) ;
 
 	return m ;
 }

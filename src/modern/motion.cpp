@@ -13,6 +13,7 @@
 #include <QEvent>
 #include <QGraphicsEffect>
 #include <QGuiApplication>
+#include <QHash>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
@@ -305,6 +306,18 @@ namespace
 		return w->layoutDirection() == Qt::RightToLeft ;
 	}
 
+	void animateOrSnap( Ease * e,const QWidget& w,qreal to )
+	{
+		auto win = w.window() ;
+
+		if( w.isVisible() && ( !win || !win->isMinimized() ) ){
+
+			e->to( to ) ;
+		}else{
+			e->set( to ) ;
+		}
+	}
+
 	bool g_keyboard = false ;
 
 	// Keyboard users need to see where they are, mouse users do not. The reason alone is not
@@ -426,12 +439,7 @@ namespace
 		}
 		void move( Ease * e,qreal to )
 		{
-			if( m_button.isVisible() ){
-
-				e->to( to ) ;
-			}else{
-				e->set( to ) ;
-			}
+			animateOrSnap( e,m_button,to ) ;
 		}
 		QColor enabled( const QColor& color ) const
 		{
@@ -613,12 +621,30 @@ namespace
 				size  = image.width() / image.devicePixelRatio() ;
 			}
 
+			const auto badgeOn    = nav && m_button.property( prop::badge ).toBool() ;
+			const auto badgeAlpha = badgeOn ? qBound( 0.0,m_button.property( prop::badge ).toReal(),1.0 ) : 0.0 ;
+			const auto count      = m_button.property( prop::badgeCount ).toInt() ;
+			const auto showPill   = badgeOn && m_button.width() > 100 && count > 1 ;
+
+			auto pillFont = font ;
+			pillFont.setPointSizeF( qMax( 8.0,font.pointSizeF() - 1.5 ) ) ;
+			pillFont.setWeight( QFont::DemiBold ) ;
+			QFontMetricsF pillMetrics( pillFont ) ;
+			const auto countText = showPill ? QString::number( count ) : QString() ;
+			const auto pillW     = showPill ? qMax( 20.0,pillMetrics.size( Qt::TextSingleLine,countText ).width() + 12.0 ) : 0.0 ;
+			const qreal pillH    = 18.0 ;
+
 			auto hasIcon = !image.isNull() ;
 			auto text    = m_button.text().trimmed() ;
 			auto space   = hasIcon && !text.isEmpty() ? ( nav ? 12.0 : 8.0 ) : 0.0 ;
 			auto taken   = ( hasIcon ? size : 0 ) + space ;
+			auto reserve = ( nav && badgeOn && m_button.width() > 100 ) ? ( showPill ? pillW + 8.0 : 14.0 ) : 0.0 ;
+			auto avail   = qMax( 0.0,( nav ? r.width() - reserve : r.width() + 1.0 ) - taken ) ;
 
-			text = metrics.elidedText( text,Qt::ElideRight,( nav ? qMax( 164.0,r.width() ) : r.width() + 1 ) - taken,Qt::TextHideMnemonic ) ;
+			if( metrics.size( Qt::TextHideMnemonic,text ).width() > avail ){
+
+				text = metrics.elidedText( text,Qt::ElideRight,avail,Qt::TextHideMnemonic ) ;
+			}
 
 			auto width = taken + metrics.size( Qt::TextHideMnemonic,text ).width() ;
 			auto left  = nav ? 0.0 : qMax( 0.0,( r.width() - width ) / 2 ) ;
@@ -647,32 +673,48 @@ namespace
 
 				QRectF place( at( taken,width - taken + 1 ),r.top(),width - taken + 1,r.height() ) ;
 
+				const int flags = Qt::AlignVCenter | ( rtl ? Qt::AlignRight : Qt::AlignLeft ) | Qt::TextHideMnemonic | Qt::TextSingleLine | ( nav ? 0 : Qt::TextDontClip ) ;
+
 				p.setFont( font ) ;
 				p.setPen( c ) ;
-				p.drawText( place,Qt::AlignVCenter | ( rtl ? Qt::AlignRight : Qt::AlignLeft ) | Qt::TextHideMnemonic | Qt::TextSingleLine | Qt::TextDontClip,text ) ;
+				p.drawText( place,flags,text ) ;
 			}
 
-			auto badge = m_button.property( "badge" ).toReal() ;
-
-			if( badge > 0 ){
+			if( badgeOn && badgeAlpha > 0 ){
 
 				auto c = t.accent ;
 
-				c.setAlphaF( badge ) ;
+				c.setAlphaF( badgeAlpha ) ;
 
 				p.setPen( Qt::NoPen ) ;
 				p.setBrush( c ) ;
 
-				auto compact = m_button.width() < 100 ;
+				if( showPill ){
 
-				QPointF where( compact ? r.left() + 19 : r.right() - 6,compact ? r.center().y() - 9 : r.center().y() ) ;
+					const qreal pillX = rtl ? r.left() + 2.0 : r.right() - 2.0 - pillW ;
+					QRectF pillRect( pillX,r.center().y() - pillH / 2.0,pillW,pillH ) ;
 
-				if( rtl ){
+					p.drawRoundedRect( pillRect,pillH / 2.0,pillH / 2.0 ) ;
 
-					where.setX( r.left() + r.right() - where.x() ) ;
+					auto tc = t.accentText ;
+					tc.setAlphaF( tc.alphaF() * badgeAlpha ) ;
+
+					p.setFont( pillFont ) ;
+					p.setPen( tc ) ;
+					p.drawText( pillRect,Qt::AlignCenter,countText ) ;
+				}else{
+
+					auto compact = m_button.width() <= 100 ;
+
+					QPointF where( compact ? r.left() + 19 : r.right() - 6,compact ? r.center().y() - 9 : r.center().y() ) ;
+
+					if( rtl ){
+
+						where.setX( r.left() + r.right() - where.x() ) ;
+					}
+
+					p.drawEllipse( where,3.5 * badgeAlpha,3.5 * badgeAlpha ) ;
 				}
-
-				p.drawEllipse( where,3.5 * badge,3.5 * badge ) ;
 			}
 		}
 		void paintLabel( QPainter& p,qreal indicator )
@@ -702,7 +744,7 @@ namespace
 
 			QRectF track( rtl ? m_button.width() - w : 0,( m_button.height() - h ) / 2.0,w,h ) ;
 
-			auto off = QColor( 0x7C,0x7C,0x82 ) ;
+			auto off = t.switchOff ;
 
 			off.setAlphaF( 0.55 + 0.2 * m_hover->value() ) ;
 
@@ -718,7 +760,10 @@ namespace
 			auto knob = 16 + 4 * m_press->value() ;
 			auto x    = 3 + ( w - 6 - knob ) * ( rtl ? 1 - on : on ) ;
 
-			p.setBrush( QColor( 255,255,255,qRound( 150 + 105 * m_enabled->value() ) ) ) ;
+			auto knobColor = t.switchKnob ;
+			knobColor.setAlphaF( knobColor.alphaF() * ( 150 + 105 * m_enabled->value() ) / 255.0 ) ;
+
+			p.setBrush( knobColor ) ;
 			p.drawRoundedRect( QRectF( track.left() + x,track.top() + 3,knob,16 ),8,8 ) ;
 
 			if( m_focus->value() > 0 ){
@@ -790,7 +835,7 @@ namespace
 
 				if( !bare ){
 
-					m_hover->to( m_widget.isEnabled() ) ;
+					animateOrSnap( m_hover,m_widget,m_widget.isEnabled() ) ;
 				}
 				break ;
 
@@ -798,7 +843,7 @@ namespace
 
 				if( !bare ){
 
-					m_hover->to( 0 ) ;
+					animateOrSnap( m_hover,m_widget,0 ) ;
 				}
 				break ;
 
@@ -811,7 +856,7 @@ namespace
 
 				if( !m_widget.isEnabled() ){
 
-					m_hover->to( 0 ) ;
+					animateOrSnap( m_hover,m_widget,0 ) ;
 				}
 				break ;
 
@@ -819,7 +864,7 @@ namespace
 
 				if( !bare ){
 
-					m_focus->to( 1 ) ;
+					animateOrSnap( m_focus,m_widget,1 ) ;
 				}
 				break ;
 
@@ -827,7 +872,7 @@ namespace
 
 				if( !bare ){
 
-					m_focus->to( 0 ) ;
+					animateOrSnap( m_focus,m_widget,0 ) ;
 				}
 				break ;
 
@@ -858,23 +903,37 @@ namespace
 		void paint()
 		{
 			auto bare = m_widget.property( "modern" ).toString() == "bare" ;
+			auto box  = qobject_cast< QComboBox * >( &m_widget ) ;
+			auto ring = !bare && ( m_hover->value() > 0 || m_focus->value() > 0 ) ;
 
-			if( bare || ( m_hover->value() <= 0 && m_focus->value() <= 0 ) ){
+			if( !box && !ring ){
 
 				return ;
 			}
 
 			const auto& t = tokens() ;
 
-			auto color = blend( t.muted,t.accent,m_focus->value() ) ;
-
-			color.setAlphaF( qMax( 0.45 * m_hover->value(),m_focus->value() ) ) ;
-
 			QPainter p( &m_widget ) ;
 
-			p.setRenderHint( QPainter::Antialiasing ) ;
-			p.setPen( QPen( color,1 ) ) ;
-			p.drawRoundedRect( QRectF( m_widget.rect() ).adjusted( 0.5,0.5,-0.5,-0.5 ),10,10 ) ;
+			if( box ){
+
+				auto arrow = pixmap( "chevron-ui",box->isEnabled() ? t.muted : t.disabled,16 ) ;
+				auto x     = rightToLeft( box ) ? 7.0 : box->width() - 23.0 ;
+				auto y     = ( box->height() - 16.0 ) / 2.0 ;
+
+				p.drawPixmap( QPointF( x,y ),arrow ) ;
+			}
+
+			if( ring ){
+
+				auto color = blend( t.muted,t.accent,m_focus->value() ) ;
+
+				color.setAlphaF( qMax( 0.45 * m_hover->value(),m_focus->value() ) ) ;
+
+				p.setRenderHint( QPainter::Antialiasing ) ;
+				p.setPen( QPen( color,1 ) ) ;
+				p.drawRoundedRect( QRectF( m_widget.rect() ).adjusted( 0.5,0.5,-0.5,-0.5 ),10,10 ) ;
+			}
 		}
 		QWidget& m_widget ;
 		Ease * m_hover ;
@@ -960,8 +1019,6 @@ namespace
 	public:
 		PopupFade( QWidget * w ) : QObject( w ),m_target( w )
 		{
-			this->setObjectName( "modernFade" ) ;
-
 			m_ease = new Ease( this,quick,[ this ](){
 
 				if( m_target ){
@@ -989,6 +1046,8 @@ namespace
 		Ease * m_ease ;
 	} ;
 
+	QHash< QWidget *,QPointer< PopupFade > > g_popupFades ;
+
 	// Menus, dropdown lists and tooltips fade in with round corners
 	void popupShown( QWidget * w )
 	{
@@ -998,7 +1057,7 @@ namespace
 		// 33: DWMWA_WINDOW_CORNER_PREFERENCE, unknown before Windows 11
 		DwmSetWindowAttribute( reinterpret_cast< HWND >( w->winId() ),33,&round,sizeof( round ) ) ;
 #endif
-		auto fade = static_cast< PopupFade * >( w->findChild< QObject * >( "modernFade",Qt::FindDirectChildrenOnly ) ) ;
+		auto fade = g_popupFades.value( w ).data() ;
 
 		if( !motionEnabled() ){
 
@@ -1016,10 +1075,66 @@ namespace
 		if( !fade ){
 
 			fade = new PopupFade( w ) ;
+			g_popupFades.insert( w,fade ) ;
+
+			QObject::connect( w,&QObject::destroyed,[ w ](){ g_popupFades.remove( w ) ; } ) ;
 		}
 
 		fade->run() ;
 	}
+
+	class WindowStateWatcher : public QObject
+	{
+	public:
+		WindowStateWatcher( QWidget * target,std::function< void() > onChange ) :
+			QObject( target ),m_target( target ),m_onChange( std::move( onChange ) )
+		{
+			target->installEventFilter( this ) ;
+			this->hookWindow() ;
+		}
+		bool eventFilter( QObject * o,QEvent * e ) override
+		{
+			if( o == m_target && ( e->type() == QEvent::ParentChange || e->type() == QEvent::Show ) ){
+
+				this->hookWindow() ;
+				m_onChange() ;
+
+			}else if( o == m_window && ( e->type() == QEvent::WindowStateChange || e->type() == QEvent::Show ) ){
+
+				m_onChange() ;
+			}
+
+			return false ;
+		}
+	private:
+		void hookWindow()
+		{
+			auto win = m_target ? m_target->window() : nullptr ;
+
+			if( win == m_target ){
+
+				win = nullptr ;
+			}
+
+			if( win != m_window ){
+
+				if( m_window ){
+
+					m_window->removeEventFilter( this ) ;
+				}
+
+				m_window = win ;
+
+				if( m_window ){
+
+					m_window->installEventFilter( this ) ;
+				}
+			}
+		}
+		QWidget * m_target ;
+		QPointer< QWidget > m_window ;
+		std::function< void() > m_onChange ;
+	} ;
 
 	class Motion : public QObject
 	{
@@ -1349,6 +1464,8 @@ Progress::Progress( QWidget * parent ) : QWidget( parent )
 
 		this->update() ;
 	} ) ;
+
+	new WindowStateWatcher( this,[ this ](){ this->updateSweep() ; } ) ;
 }
 
 void Progress::setValue( double percent )
@@ -1376,7 +1493,8 @@ void Progress::setValue( double percent )
 
 void Progress::updateSweep()
 {
-	auto run = m_busy && this->isVisible() && motionEnabled() ;
+	auto win = this->window() ;
+	auto run = m_busy && this->isVisible() && motionEnabled() && ( !win || !win->isMinimized() ) ;
 
 	if( run && !m_timer->isActive() ){
 

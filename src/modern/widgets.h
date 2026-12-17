@@ -6,6 +6,9 @@
 #ifndef MODERN_WIDGETS_H
 #define MODERN_WIDGETS_H
 
+#include "textparse.h"
+#include "extras.h"
+
 #include <QComboBox>
 #include <QLineEdit>
 #include <QObject>
@@ -72,45 +75,22 @@ namespace modern
 	void emptyState( QTableWidget *,const QString& icon,const QString& title,const QString& text ) ;
 	void refreshEmptyState( QTableWidget * ) ;
 
+	// Optional inline row card actions for batch and playlist rows.
+	struct RowCardActions
+	{
+		std::function< void( int row ) > retry ;
+		std::function< void( int row ) > open ;
+		std::function< void( int row ) > reveal ;
+		std::function< void( int row ) > remove ;
+		std::function< void( int row ) > cancel ;
+	} ;
+
 	// Card style rows for the batch and playlist tables
 	void installRowDelegate( QTableWidget * ) ;
+	void installRowDelegate( QTableWidget *,const RowCardActions& actions ) ;
 
 	// One line rows for every other table. "leading" lines up the second column instead of centering it.
 	void installPlainRows( QTableWidget *,bool leading = false ) ;
-
-	// The last "12.5%" in a progress line, below zero when there is none
-	double progressIn( const QString& ) ;
-
-	// The text as a web link, or empty when it is not one
-	QString webLink( const QString& ) ;
-
-	// All distinct valid web links found across lines or whitespace
-	QStringList webLinks( const QString& ) ;
-
-	// True when the URL looks like a playlist or channel rather than a single video
-	bool isPlaylistLink( const QString& ) ;
-
-	// A short message that floats over the bottom of the window for a moment
-	void toast( const QString& ) ;
-
-	// Escape clicks "button" while "container" is on screen (and clicking outside a dialog scrim closes it)
-	void closeOnEscape( QWidget * container,QAbstractButton * button ) ;
-
-	// "3 of 8 done · 2 downloading" + contextual Retry failed / Clear done pills
-	QWidget * listSummaryBar( QTableWidget *,QWidget * parent,
-				  const std::function< int() >& retryFailed,
-				  const std::function< int() >& clearDone ) ;
-
-	// The basic downloader reports here, for the taskbar button
-	void reportBasicProgress( bool busy,double percent ) ;
-
-	// Shortcuts, taskbar progress, mouse back/forward buttons. Call once, after the pages are built.
-	void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTableWidget * playlist,
-			    const QList< QLineEdit * >& links,const QList< QAbstractButton * >& adds,
-			    const std::function< void( const QString& ) >& setTrayTooltip ) ;
-
-	// Search box that hides the library rows that do not match
-	QLineEdit * tableFilter( QTableWidget *,int column,QWidget * parent ) ;
 }
 
 #endif

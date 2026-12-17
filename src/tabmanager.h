@@ -65,6 +65,10 @@ public:
 	{
 		return m_playlistdownloader ;
 	}
+	library& Library()
+	{
+		return m_library ;
+	}
 	configure& Configure()
 	{
 		return m_configure ;

@@ -106,6 +106,8 @@ void tabManager::initDone()
 		s.setTabNumber( 0 ) ;
 	}
 
+	m_currentTab = s.tabNumber() ;
+
 	m.tabWidget->setCurrentIndex( s.tabNumber() ) ;
 
 	switch( s.tabNumber() )

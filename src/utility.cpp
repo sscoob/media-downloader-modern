@@ -49,6 +49,8 @@
 
 #include <ctime>
 #include <cstring>
+#include <cerrno>
+#include <atomic>
 
 namespace utility
 {
@@ -325,11 +327,15 @@ static QStringList listOptionsFromDownloadOptions( const QString& e )
 
 			if( xt != ee.end() ){
 
-				m.append( "--proxy" ) ;
-				m.append( *xt ) ;
+				m = QStringList{ "--proxy",*xt } ;
+				it++ ;
 			}
+		}else if( s.startsWith( "--proxy=" ) ){
 
-			break ;
+			m = QStringList{ "--proxy",s.mid( 8 ) } ;
+		}else if( s.startsWith( "\"--proxy=" ) && s.endsWith( '\"' ) && s.size() > 10 ){
+
+			m = QStringList{ "--proxy",s.mid( 9,s.size() - 10 ) } ;
 		}
 	}
 
@@ -576,10 +582,25 @@ void utility::checkPermissions::enable()
 
 		windows::enableCheckPermissions() ;
 	}
+
+	#ifdef Q_OS_WIN
+	#if QT_VERSION >= QT_VERSION_CHECK( 6,6,0 )
+		if( !m_guard ){
+
+			m_guard = std::make_unique< QNtfsPermissionCheckGuard >() ;
+		}
+	#endif
+	#endif
 }
 
 void utility::checkPermissions::disable()
 {
+	#ifdef Q_OS_WIN
+	#if QT_VERSION >= QT_VERSION_CHECK( 6,6,0 )
+		m_guard.reset() ;
+	#endif
+	#endif
+
 	if( utility::platformIsWindows() ){
 
 		windows::disableCheckPermissions() ;
@@ -793,9 +814,14 @@ bool utility::Terminator::terminate( QProcess& exe )
 
 		if( exe.state() == QProcess::ProcessState::Running ){
 
-			QStringList args{ "/F","/T","/PID",QString::number( exe.processId() ) } ;
+			auto pid = exe.processId() ;
 
-			QProcess::startDetached( "taskkill",args ) ;
+			if( pid > 0 ){
+
+				QStringList args{ "/F","/T","/PID",QString::number( pid ) } ;
+
+				QProcess::startDetached( "taskkill",args ) ;
+			}
 		}
 
 	}else if( utility::platformIsLinux() ){
@@ -1103,11 +1129,9 @@ void utility::initDone()
 
 int utility::loggerID()
 {
-	static int id = -1 ;
+	static std::atomic< int > id{ 0 } ;
 
-	++id ;
-
-	return id ;
+	return id++ ;
 }
 
 QString utility::failedToFindExecutableString( const QString& cmd )
@@ -1369,7 +1393,7 @@ void utility::MediaEntry::parseJson()
 
 	if( m_intDuration != 0 ){
 
-		auto s = engines::engine::baseEngine::timer::duration( m_intDuration * 1000 ) ;
+		auto s = engines::engine::baseEngine::timer::duration( static_cast< qint64 >( m_intDuration ) * 1000 ) ;
 		m_duration = utility::stringConstants::duration() + " " + s ;
 	}
 }
@@ -1585,6 +1609,11 @@ bool utility::startedUpdatedVersion( settings& s,const utility::cliArguments& ca
 
 		if( !dir.rename( update_new,update ) ){
 
+			if( !updated_old.isEmpty() ){
+
+				dir.rename( updated_old,update ) ;
+			}
+
 			return false ;
 		}
 	}
@@ -1779,9 +1808,9 @@ QStringList utility::args::parseOptions( const QString& e,const engines::engine&
 
 					opts.append( ss ) ;
 				}
-			}
 
-			i++ ;
+				i++ ;
+			}
 		}else{
 			opts.append( s ) ;
 		}
@@ -1986,7 +2015,7 @@ QStringList utility::cliArguments::arguments( const QString& cpath,
 					      const QString& oldVersionPath,
 					      bool portableVersion ) const
 {
-	auto args = m_args ;
+	auto args = m_args.mid( 1 ) ;
 
 	args.append( "--running-updated" ) ;
 
@@ -2486,7 +2515,7 @@ QString utility::rename( const Context& ctx,
 		auto bar = utility::barLine() ;
 
 		logger.add( bar,id ) ;
-		logger.add( QObject::tr( "Renaming Failed: %3" ).arg( QObject::tr( "Invalid file name" ) ),id ) ;
+		logger.add( QObject::tr( "Renaming Failed: %1" ).arg( QObject::tr( "Invalid file name" ) ),id ) ;
 		logger.add( bar,id ) ;
 
 		return {} ;
@@ -2511,7 +2540,12 @@ QString utility::rename( const Context& ctx,
 
 		auto txt = item.text() ;
 
-		txt.replace( oldName,newName ) ;
+		auto idx = txt.lastIndexOf( oldName ) ;
+
+		if( idx != -1 ){
+
+			txt.replace( idx,oldName.size(),newName ) ;
+		}
 
 		item.setText( txt ) ;
 
@@ -2521,7 +2555,7 @@ QString utility::rename( const Context& ctx,
 	}else{
 		auto s = rename.errorString() ;
 
-		ctx.logger().add( QObject::tr( "Renaming Failed: %3" ).arg( s ),id ) ;
+		ctx.logger().add( QObject::tr( "Renaming Failed: %1" ).arg( s ),id ) ;
 
 		logger.add( bar,id ) ;
 
@@ -2697,6 +2731,11 @@ void utility::archiveData::addToHistory( QJsonObject obj )
 	private:
 		bool historyFound( const QString& path,const QString& url )
 		{
+			if( url.isEmpty() ){
+
+				return false ;
+			}
+
 			QFile file( path ) ;
 
 			if( file.open( QIODevice::ReadOnly ) ){
@@ -2709,7 +2748,9 @@ void utility::archiveData::addToHistory( QJsonObject obj )
 
 					auto s = QByteArray::fromRawData( t,file.size() ) ;
 
-					bool e = s.contains( url.toUtf8() ) ;
+					auto quoted = "\"" + url.toUtf8() + "\"" ;
+
+					bool e = s.contains( quoted ) ;
 
 					file.unmap( m ) ;
 
@@ -2814,12 +2855,34 @@ utility::archiveData::archiveData( QStringList opts,const engines::engine& engin
 
 bool utility::archiveData::contains( const QString& e ) const
 {
-	if( m_archiveFileData.isEmpty() ){
+	if( e.isEmpty() || m_archiveFileData.isEmpty() ){
 
 		return false ;
-	}else{
-		return m_archiveFileData.contains( e.toUtf8() ) ;
 	}
+
+	auto isSpace = []( char c ){
+
+		return c == ' ' || c == '\t' || c == '\r' || c == '\n' ;
+	} ;
+
+	const auto needle = e.toUtf8() ;
+	int pos = 0 ;
+
+	while( ( pos = m_archiveFileData.indexOf( needle,pos ) ) != -1 ){
+
+		bool leftOk = ( pos == 0 ) || isSpace( m_archiveFileData[ pos - 1 ] ) ;
+		int end = pos + needle.size() ;
+		bool rightOk = ( end == m_archiveFileData.size() ) || isSpace( m_archiveFileData[ end ] ) ;
+
+		if( leftOk && rightOk ){
+
+			return true ;
+		}
+
+		pos += 1 ;
+	}
+
+	return false ;
 }
 
 QMutex utility::archiveData::m_mutex ;
@@ -2857,7 +2920,16 @@ void utility::addtoHistory( const engines::engine& engine,
 			if( e.url.startsWith( yt ) ){
 
 				auto m = e.url ;
-				obj.insert( "Id",m.replace( yt,"" ) ) ;
+				m.replace( yt,"" ) ;
+
+				auto idx = m.indexOf( '&' ) ;
+
+				if( idx != -1 ){
+
+					m.truncate( idx ) ;
+				}
+
+				obj.insert( "Id",m ) ;
 			}
 		}
 

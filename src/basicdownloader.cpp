@@ -26,6 +26,7 @@
 
 #include "tabmanager.h"
 #include "mainwindow.h"
+#include "modern/extras.h"
 
 basicdownloader::basicdownloader( const Context& ctx ) :
 	m_ctx( ctx ),
@@ -178,8 +179,6 @@ void basicdownloader::changeDefaultEngine( int s )
 	if( engine ){
 
 		m_settings.setDefaultEngine( engine.value().name(),settings::tabName::basic ) ;
-
-		m_ctx.TabManager().setDefaultEngines() ;
 	}else{
 		auto id = utility::loggerID() ;
 		auto m = "Error: basicdownloader::basicdownloader: Unknown Engine:" ;
@@ -198,6 +197,11 @@ QStringList basicdownloader::enginesList()
 	}
 
 	return m ;
+}
+
+QString basicdownloader::lastDownloadedFile() const
+{
+	return m_lastDownloadedFile ;
 }
 
 void basicdownloader::resetMenu( const QStringList& args )
@@ -409,6 +413,9 @@ void basicdownloader::setContextMenuForDirectUrl()
 
 void basicdownloader::download( const QString& url )
 {
+	m_retriedShortName = false ;
+	m_retryOutputTemplate.clear() ;
+
 	if( url.trimmed().isEmpty() ){
 
 		return ;
@@ -512,8 +519,18 @@ void basicdownloader::run( const basicdownloader::engine& eng,
 	class events
 	{
 	public:
-		events( basicdownloader& p,int id,bool l,const engines::engine& engine ) :
-			m_parent( p ),m_engine( engine ),m_id( id ),m_getList( l )
+		events( basicdownloader& p,
+			int id,
+			bool l,
+			const engines::engine& engine,
+			QStringList runArgs,
+			QString credentials ) :
+			m_parent( p ),
+			m_engine( engine ),
+			m_id( id ),
+			m_getList( l ),
+			m_args( std::move( runArgs ) ),
+			m_credentials( std::move( credentials ) )
 		{
 		}
 		bool nameTooLongError( const engines::ProcessExitState& m )
@@ -541,16 +558,22 @@ void basicdownloader::run( const basicdownloader::engine& eng,
 
 					m_parent.m_retriedShortName = true ;
 					m_parent.m_retryOutputTemplate = utility::shortFileNameTemplate( name ) ;
-					m_parent.download( m_parent.m_ui.lineEditURL->text() ) ;
+					m_parent.run( { m_engine,utility::loggerID() },m_args,m_credentials,false ) ;
 					return ;
 				}
 			}
 
 			m_parent.m_retriedShortName = false ;
+			m_parent.m_retryOutputTemplate.clear() ;
 
 			if( m_getList ){
 
-				m_parent.listRequested( m_listData,m_id ) ;
+				if( m.cancelled() ){
+
+					m_parent.hideTableList() ;
+				}else{
+					m_parent.listRequested( m_listData,m_id ) ;
+				}
 			}else{
 				auto e = reportFinished::finishedStatus::state::done ;
 
@@ -562,22 +585,64 @@ void basicdownloader::run( const basicdownloader::engine& eng,
 
 				utility::updateFinishedState( m_engine,s,t,"basic",a.move(),fileNames ) ;
 
+				const auto& entry = m_parent.m_hiddenTable.entryAt( 0 ) ;
+
 				if( m.success() ){
 
-					const auto& s = m_parent.m_ctx ;
+					QString filePath ;
 
-					const auto& e = m_parent.m_hiddenTable.entryAt( 0 ) ;
+					for( auto it = fileNames.rbegin() ; it != fileNames.rend() ; ++it ){
 
-					utility::addtoHistory( m_engine,s,"basic",e ) ;
+						if( !it->isEmpty() ){
 
-					if( s.Settings().desktopNotifyOnDownloadComplete() ){
-
-						s.mainWindow().notifyOnDownloadComplete() ;
-
-					}else if( s.Settings().desktopNotifyOnAllDownloadComplete() ){
-
-						s.mainWindow().notifyOnDownloadComplete() ;
+							filePath = QString::fromUtf8( *it ) ;
+							break ;
+						}
 					}
+
+					if( filePath.isEmpty() ){
+
+						for( auto it = entry.fileNames.rbegin() ; it != entry.fileNames.rend() ; ++it ){
+
+							if( !it->isEmpty() ){
+
+								filePath = QString::fromUtf8( *it ) ;
+								break ;
+							}
+						}
+					}
+
+					if( !filePath.isEmpty() && QDir::isRelativePath( filePath ) ){
+
+						filePath = QDir( s.downloadFolder() ).filePath( filePath ) ;
+					}
+
+					m_parent.m_lastDownloadedFile = filePath ;
+
+					const auto& ctx = m_parent.m_ctx ;
+
+					utility::addtoHistory( m_engine,ctx,"basic",entry ) ;
+
+					if( ctx.Settings().desktopNotifyOnDownloadComplete() ){
+
+						ctx.mainWindow().notifyOnDownloadComplete() ;
+
+					}else if( ctx.Settings().desktopNotifyOnAllDownloadComplete() ){
+
+						ctx.mainWindow().notifyOnDownloadComplete() ;
+					}
+				}
+
+				if( !m.cancelled() ){
+
+					const auto& url = entry.url ;
+					auto titleOrUrl = entry.title.trimmed().isEmpty() ? url : entry.title ;
+
+					modern::recordDownload( titleOrUrl,
+								url,
+								m.success() ? m_parent.m_lastDownloadedFile : QString(),
+								m_engine.name(),
+								m.success() ? 1 : 0 ) ;
 				}
 			}
 		}
@@ -647,11 +712,13 @@ void basicdownloader::run( const basicdownloader::engine& eng,
 		const engines::engine& m_engine ;
 		int m_id ;
 		bool m_getList ;
+		QStringList m_args ;
+		QString m_credentials ;
 		QByteArray m_listData ;
 		QByteArray m_output ;
 	} ;
 
-	events ev( *this,eng.id,getList,eng.engine ) ;
+	events ev( *this,eng.id,getList,eng.engine,args,credentials ) ;
 
 	auto logs   = m_settings.getLogsLimits() ;
 	auto ch     = ev.outPutChannel( eng.engine ) ;

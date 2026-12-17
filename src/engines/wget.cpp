@@ -256,6 +256,10 @@ wget::wget( const engines& e,const engines::engine& s,QJsonObject& ) :
 	engines::engine::baseEngine( e.Settings(),s,e.processEnvironment() ),
 	m_csi_regex( "\x1b\\[[0-9;]*[a-zA-Z]" )
 {
+	if( s.name().contains( "wget2",Qt::CaseInsensitive ) ){
+
+		m_isWget2 = true ;
+	}
 }
 
 void wget::updateDownLoadCmdOptions( const engines::engine::baseEngine::updateOpts& s,
@@ -310,19 +314,23 @@ void wget::setWgetVersion( const utils::qprocess::outPut& r )
 
 		auto m = util::split( r.stdOut,"\n" ) ;
 
-		auto s = util::split( m[ 0 ]," " ) ;
+		if( !m.isEmpty() ){
 
-		if( s.size() > 2 ){
+			auto s = util::split( m[ 0 ]," " ) ;
 
-			util::version ver = s[ 2 ] ;
+			if( s.size() > 2 ){
 
-			if( ver >= "2.0.0" && ver < "2.2.0" ){
+				util::version ver = s[ 2 ] ;
 
-				m_isWget2_legacy = true ;
+				if( ver >= "2.0.0" && ver < "2.2.0" ){
 
-			}else if( ver >= "2.2.0" ){
+					m_isWget2_legacy = true ;
+					m_isWget2 = false ;
 
-				m_isWget2 = true ;
+				}else if( ver >= "2.2.0" ){
+
+					m_isWget2 = true ;
+				}
 			}
 		}
 	}
@@ -458,7 +466,7 @@ QByteArray wget::wgetFilter::uiText( const QByteArray& e,const QByteArray& p,con
 		}
 	}
 
-	if( size > 3 && !this->wget2() ){
+	if( size > 3 && !this->wget2() && m[ 2 ] == "eta" ){
 
 		auto w = m[ 3 ] ;
 
@@ -523,7 +531,10 @@ const QByteArray& wget::wgetFilter::operator()( Logger::Data& e )
 			return m_tmp ;
 		}
 
-		e.addFileName( m_title ) ;
+		if( !m_title.isEmpty() ){
+
+			e.addFileName( m_title ) ;
+		}
 
 		return m_title ;
 	}else{
@@ -602,7 +613,12 @@ const QByteArray& wget::wgetFilter::processWget1( const QByteArray& line,Logger:
 
 							m_length = "N/A" ;
 						}else{
-							m_length = m[ 2 ].toUtf8() ;
+							if( m[ 2 ].startsWith( '(' ) ){
+
+								m_length = m[ 2 ].toUtf8() ;
+							}else{
+								m_length = m[ 1 ].toUtf8() ;
+							}
 
 							m_length.replace( "(","" ) ;
 							m_length.replace( ")","" ) ;
@@ -758,7 +774,12 @@ void wget::wgetFilter::setwget2Title( const QByteArray& line,const QByteArray& m
 
 			if( m != -1 ){
 
-				auto s = wgetFileName( it.mid( m + 7 ) ) ;
+				auto s = it.mid( m + 8 ).trimmed() ;
+
+				if( s.endsWith( '\'' ) ){
+
+					s.chop( 1 ) ;
+				}
 
 				if( m_title != s ){
 
@@ -798,13 +819,19 @@ void wget::wgetFilter::setwget2Title( const QByteArray& line,const QByteArray& m
 
 				auto e = util::split( cmd,'/' ).last() ;
 
-				e = e.mid( 0,e.size() -1 ) ;
+				if( !e.isEmpty() && e.endsWith( '"' ) ){
 
-				m_title = m.mid( 0,i ).trimmed() ;
+					e = e.mid( 0,e.size() - 1 ) ;
+				}
 
-				if( e.startsWith( m_title ) ){
+				if( i > 0 ){
 
-					m_title = e ;
+					m_title = m.mid( 0,i ).trimmed() ;
+
+					if( e.startsWith( m_title ) ){
+
+						m_title = e ;
+					}
 				}
 			}
 		}

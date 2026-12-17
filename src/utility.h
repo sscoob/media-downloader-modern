@@ -31,11 +31,14 @@
 #include <QTime>
 #include <QNetworkProxy>
 #include <QMutex>
+#include <QFileInfo>
 
 #include <type_traits>
 #include <memory>
 #include <iostream>
 #include <vector>
+#include <mutex>
+#include <deque>
 
 #include "ui_mainwindow.h"
 
@@ -350,6 +353,7 @@ namespace utility
 					if( remove ){
 
 						m_args.removeAt( i ) ;
+						i-- ;
 					}
 
 					return true ;
@@ -390,6 +394,7 @@ namespace utility
 					if( remove ){
 
 						m_args.removeAt( i ) ;
+						i-- ;
 					}
 				}
 			}
@@ -796,7 +801,7 @@ namespace utility
 	private:
 		#ifdef Q_OS_WIN
 		#if QT_VERSION >= QT_VERSION_CHECK( 6,6,0 )
-			QNtfsPermissionCheckGuard m_guard ;
+			std::unique_ptr< QNtfsPermissionCheckGuard > m_guard ;
 		#endif
 		#endif
 	} ;
@@ -1036,11 +1041,11 @@ namespace utility
 			}else{
 				auto m = downloadFolder + "/" + it ;
 
-				QFile info( m ) ;
+				QFileInfo info( m ) ;
 
-				if( info.size() > 5 * 1024 * 1024 ){
+				if( !info.isFile() || info.size() > 5 * 1024 * 1024 ){
 
-					continue	 ;
+					continue ;
 				}else{
 					filePath = m ;
 
@@ -1071,31 +1076,28 @@ namespace utility
 
 		if( a && event->type() == QEvent::MouseButtonPress && a->button() == Qt::RightButton ){
 
-			if( true ){
+			std::unique_ptr< QMenu > menu( textEdit->createStandardContextMenu() ) ;
 
-				std::unique_ptr< QMenu > menu( textEdit->createStandardContextMenu() ) ;
+			#if QT_VERSION >= QT_VERSION_CHECK( 5,6,0 )
+				menu->addSeparator() ;
 
-				#if QT_VERSION >= QT_VERSION_CHECK( 5,6,0 )
+				auto icon = QIcon::fromTheme( "edit-cut" ) ;
+
+				menu->addAction( icon,"Clear",functions.clear() ) ;
+
+				if( functions.hasHistory() ){
+
+					auto icon = QIcon::fromTheme( "edit-copy" ) ;
 					menu->addSeparator() ;
+					menu->addAction( icon,QObject::tr( "Show Download History" ),functions.showDownloadHistory() ) ;
+				}
+			#else
+				Q_UNUSED( functions )
+			#endif
 
-					auto icon = QIcon::fromTheme( "edit-cut" ) ;
+			menu->exec( QCursor::pos() ) ;
 
-					menu->addAction( icon,"Clear",functions.clear() ) ;
-
-					if( functions.hasHistory() ){
-
-						auto icon = QIcon::fromTheme( "edit-copy" ) ;
-						menu->addSeparator() ;
-						menu->addAction( icon,QObject::tr( "Show Download History" ),functions.showDownloadHistory() ) ;
-					}
-				#else
-					Q_UNUSED( functions )
-				#endif
-
-				menu->exec( QCursor::pos() ) ;
-
-				return true ;
-			}
+			return true ;
 		}
 
 		return false ;
@@ -1317,7 +1319,25 @@ namespace utility
 				}
 				void logError( int s ) override
 				{
-					m_ac.errReporter().addError( m_ac.errMsg(),s ) ;
+					QString msg ;
+
+					{
+						std::lock_guard< std::mutex > lock( m_mutex ) ;
+
+						if( !m_errMsgs.empty() ){
+
+							msg = std::move( m_errMsgs.front() ) ;
+							m_errMsgs.pop_front() ;
+						}
+					}
+
+					m_ac.errReporter().addError( msg,s ) ;
+				}
+				void captureErrMsg()
+				{
+					std::lock_guard< std::mutex > lock( m_mutex ) ;
+
+					m_errMsgs.push_back( m_ac.errMsg() ) ;
 				}
 				int retries()
 				{
@@ -1333,6 +1353,8 @@ namespace utility
 				}
 			private:
 				Action m_ac ;
+				std::mutex m_mutex ;
+				std::deque< QString > m_errMsgs ;
 			} ;
 
 			meaw( Action ac ) :
@@ -1348,6 +1370,8 @@ namespace utility
 
 						break ;
 					}else{
+						m_actions->captureErrMsg() ;
+
 						emit m_actions->reportError( i ) ;
 
 						utility::threadSleep( 1 ) ;
@@ -2044,6 +2068,8 @@ namespace utility
 				} ) ;
 
 				m_events.done( state,{} ) ;
+
+				m_logger.registerDone() ;
 			}
 		}
 		void withData( QProcess::ProcessChannel channel,const QByteArray& data )

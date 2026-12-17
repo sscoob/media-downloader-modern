@@ -1,4 +1,5 @@
 #include "translate.h"
+#include "constants.h"
 
 #include <QAbstractButton>
 #include <QDir>
@@ -16,6 +17,7 @@ using Dictionary = QHash<QString, QString>;
 struct Catalogs {
     QHash<QString, Dictionary> languages;
     QHash<const QChar *, QByteArray> sourceKeys;
+    QHash<QString, QByteArray> valueKeys;
 
     Catalogs()
     {
@@ -40,8 +42,11 @@ struct Catalogs {
         // Keep each buffer alive. Equal user text from another source has a different buffer.
         for (auto dict = languages.cbegin(); dict != languages.cend(); ++dict) {
             const auto &words = dict.value();
-            for (auto it = words.cbegin(); it != words.cend(); ++it)
-                sourceKeys.insert(it.value().constData(), it.key().toUtf8());
+            for (auto it = words.cbegin(); it != words.cend(); ++it) {
+                const QByteArray utf8Key = it.key().toUtf8();
+                sourceKeys.insert(it.value().constData(), utf8Key);
+                valueKeys.insert(it.value(), utf8Key);
+            }
         }
     }
 };
@@ -76,16 +81,37 @@ private:
 void updateProperty(QWidget *widget, const char *property)
 {
     const QString old = widget->property(property).toString();
-    const auto &keys = catalogs().sourceKeys;
-    const auto key = keys.constFind(old.constData());
-    if (key == keys.constEnd())
+    const bool isText = qstrcmp(property, "text") == 0;
+
+    QByteArray sourceKey;
+    if (isText)
+        sourceKey = widget->property(modern::prop::sourceKey).toByteArray();
+
+    if (sourceKey.isEmpty() && !old.isEmpty()) {
+        const auto &keys = catalogs().sourceKeys;
+        const auto it = keys.constFind(old.constData());
+        if (it != keys.constEnd()) {
+            sourceKey = it.value();
+        } else {
+            const auto &valKeys = catalogs().valueKeys;
+            const auto vit = valKeys.constFind(old);
+            if (vit != valKeys.constEnd())
+                sourceKey = vit.value();
+        }
+    }
+
+    if (sourceKey.isEmpty())
         return;
-    const QString translated = QObject::tr(key.value().constData());
+
+    if (isText && widget->property(modern::prop::sourceKey).toByteArray() != sourceKey)
+        widget->setProperty(modern::prop::sourceKey, sourceKey);
+
+    const QString translated = QObject::tr(sourceKey.constData());
     if (old == translated)
         return;
 
     auto *button = qobject_cast<QAbstractButton *>(widget);
-    if (button && qstrcmp(property, "text") == 0) {
+    if (button && isText) {
         const auto shortcut = button->shortcut();
         button->setText(translated);
         if (!shortcut.isEmpty() && shortcut != QKeySequence::mnemonic(old))

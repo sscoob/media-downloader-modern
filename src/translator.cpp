@@ -57,18 +57,24 @@ void translator::setContext( Context& ctx )
 {
 	m_ctx = &ctx ;
 
-	this->setDefaultLanguage() ;
+	const auto m = QLocale( m_settings.localizationLanguage() ).textDirection() ;
+
+	m_ctx->mainWidget().setLayoutDirection( m ) ;
+
+	m_ctx->TabManager().textAlignmentChanged( m ) ;
 }
 
 void translator::setLanguage( const QString& e )
 {	
+	const auto direction = QLocale( e ).textDirection() ;
+
+	m_qapp.setLayoutDirection( direction ) ;
+
 	if( m_ctx ){
 
-		auto m = QLocale( e ).textDirection() ;
+		m_ctx->mainWidget().setLayoutDirection( direction ) ;
 
-		m_ctx->mainWidget().setLayoutDirection( m ) ;
-
-		m_ctx->TabManager().textAlignmentChanged( m ) ;
+		m_ctx->TabManager().textAlignmentChanged( direction ) ;
 	}
 
 	m_qapp.installTranslator( [ & ](){
@@ -111,23 +117,17 @@ translator::~translator()
 	this->clear() ;
 }
 
-const QString& translator::UIName( const QString& internalName )
+QString translator::UIName( const QString& internalName )
 {
-	static QString s ;
-
 	for( const auto& it : m_languages ){
 
 		if( it.internalName == internalName ){
 
-			s = QObject::tr( it.UINameUnTranslated ) ;
-
-			return s ;
+			return QObject::tr( it.UINameUnTranslated ) ;
 		}
 	}
 
-	s = internalName ;
-
-	return s ;
+	return internalName ;
 }
 
 const QString& translator::name( const QString& UIName )

@@ -6,17 +6,22 @@
 #include "theme.h"
 #include "widgets.h"
 #include "motion.h"
+#include "textparse.h"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPersistentModelIndex>
-#include <QRegularExpression>
+#include <QPixmapCache>
+#include <QStyle>
 #include <QStyledItemDelegate>
 #include <QTimer>
+#include <QToolTip>
 
 #include <cmath>
 
@@ -29,58 +34,136 @@ namespace
 	constexpr int barHeight = 5 ;
 	constexpr int maxLines  = 7 ;
 
-	struct Row
+	struct CardAction
 	{
-		QString title ;
-		QStringList details ;
-		double percent = -1 ;
+		enum Kind
+		{
+			Cancel,
+			Open,
+			Reveal,
+			Retry,
+			Remove
+		} ;
+
+		Kind kind ;
+		QString iconName ;
+		QString tooltip ;
+		std::function< void( int ) > callback ;
 	} ;
 
-	Row parse( const QString& text,const QString& title )
+	QList< CardAction > actionButtonsFor( const QModelIndex& index,const RowCardActions& actions )
 	{
-		static const QRegularExpression percent( "(\\d{1,3}(?:\\.\\d+)?)\\s*%" ) ;
+		QList< CardAction > list ;
 
-		Row r ;
+		const QString stateStr = index.data( StateRole ).toString() ;
 
-		r.title = title ;
+		if( stateStr.isEmpty() ){
 
-		const auto lines = text.split( '\n' ) ;
-
-		for( const auto& it : lines ){
-
-			auto line = it.trimmed() ;
-
-			if( line.isEmpty() || line == title ){
-
-				continue ;
-			}
-
-			// A percent sign in a title or filename is not a progress report
-			auto isFileLine = line.startsWith( "[download] Destination:" ) ||
-					  line.startsWith( "Destination:" ) ||
-					  line.startsWith( "[Merger]" ) ||
-					  line.startsWith( "[ExtractAudio]" ) ||
-					  line.contains( "has already been downloaded" ) ;
-
-			if( !isFileLine ){
-
-				auto m = percent.match( line ) ;
-
-				if( m.hasMatch() ){
-
-					r.percent = qBound( 0.0,m.captured( 1 ).toDouble(),100.0 ) ;
-				}
-			}
-
-			r.details.append( line ) ;
+			return list ;
 		}
 
-		if( r.title.isEmpty() && !r.details.isEmpty() ){
+		const RowState st = rowStateFromString( stateStr ) ;
 
-			r.title = r.details.takeLast() ;
+		if( st == RowState::Running ){
+
+			if( actions.cancel ){
+
+				list.append( { CardAction::Cancel,"x",QObject::tr( "Cancel" ),actions.cancel } ) ;
+			}
+
+		}else if( st == RowState::Succeeded ){
+
+			const bool hasFile = !index.data( FilePathRole ).toString().trimmed().isEmpty() ;
+
+			if( hasFile && actions.open ){
+
+				list.append( { CardAction::Open,"play",QObject::tr( "Open" ),actions.open } ) ;
+			}
+
+			if( hasFile && actions.reveal ){
+
+				list.append( { CardAction::Reveal,"folder-open",QObject::tr( "Show in folder" ),actions.reveal } ) ;
+			}
+
+			if( actions.remove ){
+
+				list.append( { CardAction::Remove,"trash-2",QObject::tr( "Remove" ),actions.remove } ) ;
+			}
+
+		}else if( st == RowState::Failed || st == RowState::Cancelled ){
+
+			if( actions.retry ){
+
+				list.append( { CardAction::Retry,"rotate-ccw",QObject::tr( "Retry" ),actions.retry } ) ;
+			}
+
+			if( actions.remove ){
+
+				list.append( { CardAction::Remove,"trash-2",QObject::tr( "Remove" ),actions.remove } ) ;
+			}
+
+		}else if( st == RowState::NotStarted ){
+
+			if( actions.remove ){
+
+				list.append( { CardAction::Remove,"trash-2",QObject::tr( "Remove" ),actions.remove } ) ;
+			}
 		}
 
-		return r ;
+		return list ;
+	}
+
+	QList< QRectF > actionRects( const QRectF& cardRect,bool ltr,int count,bool hasStatusIcon )
+	{
+		QList< QRectF > rects ;
+
+		if( count <= 0 ){
+
+			return rects ;
+		}
+
+		constexpr qreal btnSize = 28.0 ;
+		constexpr qreal btnGap  = 4.0 ;
+
+		auto inner = cardRect.adjusted( padding,padding,-padding,-padding ) ;
+
+		if( hasStatusIcon ){
+
+			inner.adjust( ltr ? 0 : 28,0,ltr ? -28 : 0,0 ) ;
+		}
+
+		const qreal y = qMax( cardRect.top() + 6.0,inner.top() - 4.0 ) ;
+
+		for( int i = 0 ; i < count ; i++ ){
+
+			qreal x = 0 ;
+
+			if( ltr ){
+
+				x = inner.right() - ( count - i ) * btnSize - ( count - 1 - i ) * btnGap ;
+
+			}else{
+
+				x = inner.left() + ( count - 1 - i ) * ( btnSize + btnGap ) ;
+			}
+
+			rects.append( QRectF( x,y,btnSize,btnSize ) ) ;
+		}
+
+		return rects ;
+	}
+
+	qreal actionAreaWidth( int count )
+	{
+		if( count <= 0 ){
+
+			return 0.0 ;
+		}
+
+		constexpr qreal btnSize = 28.0 ;
+		constexpr qreal btnGap  = 4.0 ;
+
+		return count * btnSize + ( count - 1 ) * btnGap + 8.0 ;
 	}
 
 	// Where one row is in each of its animations. Everything moves towards its target
@@ -100,7 +183,7 @@ namespace
 	class RowClock : public QObject
 	{
 	public:
-		RowClock( QTableWidget * t ) : QObject( t ),m_table( *t )
+		RowClock( QTableWidget * t,QObject * parent ) : QObject( parent ),m_table( *t )
 		{
 			m_timer.setInterval( frameInterval() ) ;
 			m_timer.setTimerType( Qt::PreciseTimer ) ;
@@ -130,10 +213,22 @@ namespace
 		{
 			if( e->type() == QEvent::MouseMove ){
 
-				this->setHover( m_table.indexAt( static_cast< QMouseEvent * >( e )->pos() ) ) ;
+				auto me = static_cast< QMouseEvent * >( e ) ;
+
+				m_hoverPos = me->pos() ;
+
+				this->setHover( m_table.indexAt( m_hoverPos ) ) ;
+
+				if( m_hover.isValid() ){
+
+					const auto r = m_table.visualRect( m_hover ) ;
+
+					m_table.viewport()->update( 0,r.top(),m_table.viewport()->width(),r.height() ) ;
+				}
 
 			}else if( e->type() == QEvent::Leave || e->type() == QEvent::Hide ){
 
+				m_hoverPos = QPoint( -1,-1 ) ;
 				this->setHover( {} ) ;
 
 			}else if( e->type() == QEvent::Show ){
@@ -190,6 +285,10 @@ namespace
 		{
 			return motionEnabled() ? m_sweep : 0.35 ;
 		}
+		QPoint hoverPos() const
+		{
+			return m_hoverPos ;
+		}
 	private:
 		RowMotion& row( const QModelIndex& index )
 		{
@@ -226,7 +325,7 @@ namespace
 		}
 		bool moving( const RowMotion& m ) const
 		{
-			return  ( m.running && motionEnabled() ) ||
+			return  ( m.running && motionEnabled() && ( m.percentTarget <= 0 || qAbs( m.percent - m.percentTarget ) > 0.05 ) ) ||
 				m.appear < 1 ||
 				m.pop < 1 ||
 				qAbs( m.percent - m.percentTarget ) > 0.05 ||
@@ -234,7 +333,8 @@ namespace
 		}
 		void start()
 		{
-			if( !m_timer.isActive() && m_table.isVisible() ){
+			if( !m_timer.isActive() && m_table.isVisible() &&
+			    ( !m_table.window() || !m_table.window()->isMinimized() ) ){
 
 				m_elapsed.start() ;
 				m_timer.start() ;
@@ -255,7 +355,7 @@ namespace
 			auto width = m_table.viewport()->width() ;
 			auto area  = m_table.viewport()->rect() ;
 
-			if( m_table.window()->isMinimized() ){
+			if( m_table.window() && m_table.window()->isMinimized() ){
 
 				// The next paint event starts it again
 				m_timer.stop() ;
@@ -302,6 +402,7 @@ namespace
 		QTimer m_timer ;
 		QElapsedTimer m_elapsed ;
 		qreal m_sweep = 0 ;
+		QPoint m_hoverPos = QPoint( -1,-1 ) ;
 		QPersistentModelIndex m_hover ;
 		QHash< QPersistentModelIndex,RowMotion > m_rows ;
 	} ;
@@ -319,12 +420,13 @@ namespace
 	class RowDelegate : public QStyledItemDelegate
 	{
 	public:
-		RowDelegate( QTableWidget * t ) : QStyledItemDelegate( t ),m_clock( new RowClock( t ) )
+		RowDelegate( QTableWidget * t,const RowCardActions& actions ) :
+			QStyledItemDelegate( t ),m_clock( new RowClock( t,this ) ),m_actions( actions )
 		{
 		}
 		QSize sizeHint( const QStyleOptionViewItem& o,const QModelIndex& index ) const override
 		{
-			auto r = parse( index.data().toString(),index.data( TitleRole ).toString() ) ;
+			auto r = parseRowText( index.data().toString(),index.data( TitleRole ).toString() ) ;
 
 			auto lines = qMin( maxLines,static_cast< int >( r.details.size() ) ) ;
 
@@ -337,6 +439,144 @@ namespace
 			auto hint = index.data( Qt::SizeHintRole ).toSize().height() ;
 
 			return { 100,qMax( qMax( 100,hint ),h ) } ;
+		}
+		bool helpEvent( QHelpEvent * e,QAbstractItemView * view,const QStyleOptionViewItem& o,const QModelIndex& index ) override
+		{
+			if( e && e->type() == QEvent::ToolTip && index.column() == 1 ){
+
+				const auto buttons = actionButtonsFor( index,m_actions ) ;
+
+				if( !buttons.isEmpty() ){
+
+					const auto st = rowStateFromString( index.data( StateRole ).toString() ) ;
+					const bool hasStatusIcon = ( st == RowState::Running || st == RowState::Succeeded ||
+								     st == RowState::Failed || st == RowState::Cancelled ) ;
+					const auto cardRect = QRectF( o.rect ).adjusted( 0.5,gap / 2.0,-0.5,-gap / 2.0 ) ;
+					const auto rects = actionRects( cardRect,o.direction == Qt::LeftToRight,buttons.size(),hasStatusIcon ) ;
+
+					for( int i = 0 ; i < rects.size() ; i++ ){
+
+						if( rects[ i ].contains( e->pos() ) ){
+
+							QToolTip::showText( e->globalPos(),buttons[ i ].tooltip,view ) ;
+
+							return true ;
+						}
+					}
+				}
+			}
+
+			return QStyledItemDelegate::helpEvent( e,view,o,index ) ;
+		}
+		bool editorEvent( QEvent * e,QAbstractItemModel * model,const QStyleOptionViewItem& o,const QModelIndex& index ) override
+		{
+			if( index.column() != 1 ){
+
+				return QStyledItemDelegate::editorEvent( e,model,o,index ) ;
+			}
+
+			const auto buttons = actionButtonsFor( index,m_actions ) ;
+
+			if( buttons.isEmpty() ){
+
+				return QStyledItemDelegate::editorEvent( e,model,o,index ) ;
+			}
+
+			const auto st = rowStateFromString( index.data( StateRole ).toString() ) ;
+			const bool hasStatusIcon = ( st == RowState::Running || st == RowState::Succeeded ||
+						     st == RowState::Failed || st == RowState::Cancelled ) ;
+			const auto cardRect = QRectF( o.rect ).adjusted( 0.5,gap / 2.0,-0.5,-gap / 2.0 ) ;
+			const auto rects = actionRects( cardRect,o.direction == Qt::LeftToRight,buttons.size(),hasStatusIcon ) ;
+
+			auto hitButton = [ & ]( const QPointF& pos ){
+
+				for( int i = 0 ; i < rects.size() ; i++ ){
+
+					if( rects[ i ].contains( pos ) ){
+
+						return i ;
+					}
+				}
+
+				return -1 ;
+			} ;
+
+			if( e->type() == QEvent::MouseMove ){
+
+				auto me = static_cast< QMouseEvent * >( e ) ;
+				const int hit = hitButton( me->pos() ) ;
+
+				if( o.widget ){
+
+					auto w = const_cast< QWidget * >( o.widget ) ;
+
+					if( hit >= 0 ){
+
+						w->setCursor( Qt::PointingHandCursor ) ;
+#if QT_VERSION >= QT_VERSION_CHECK( 6,0,0 )
+						const auto gpos = me->globalPosition().toPoint() ;
+#else
+						const auto gpos = me->globalPos() ;
+#endif
+						QToolTip::showText( gpos,buttons[ hit ].tooltip,w ) ;
+
+					}else{
+
+						w->unsetCursor() ;
+					}
+				}
+
+			}else if( e->type() == QEvent::MouseButtonPress ){
+
+				auto me = static_cast< QMouseEvent * >( e ) ;
+
+				if( me->button() == Qt::LeftButton ){
+
+					const int hit = hitButton( me->pos() ) ;
+
+					if( hit >= 0 ){
+
+						m_pressedIndex = QPersistentModelIndex( index.sibling( index.row(),0 ) ) ;
+						m_pressedBtn = hit ;
+
+						return true ;
+					}
+				}
+
+			}else if( e->type() == QEvent::MouseButtonRelease ){
+
+				auto me = static_cast< QMouseEvent * >( e ) ;
+
+				if( me->button() == Qt::LeftButton && m_pressedBtn >= 0 ){
+
+					const int btn = m_pressedBtn ;
+					const QPersistentModelIndex pressed = m_pressedIndex ;
+
+					m_pressedBtn = -1 ;
+					m_pressedIndex = QPersistentModelIndex() ;
+
+					if( pressed == index.sibling( index.row(),0 ) &&
+					    btn < rects.size() &&
+					    rects[ btn ].contains( me->pos() ) &&
+					    buttons[ btn ].callback ){
+
+						buttons[ btn ].callback( index.row() ) ;
+					}
+
+					return true ;
+				}
+
+			}else if( e->type() == QEvent::MouseButtonDblClick ){
+
+				auto me = static_cast< QMouseEvent * >( e ) ;
+
+				if( me->button() == Qt::LeftButton && hitButton( me->pos() ) >= 0 ){
+
+					return true ;
+				}
+			}
+
+			return QStyledItemDelegate::editorEvent( e,model,o,index ) ;
 		}
 		void paint( QPainter * p,const QStyleOptionViewItem& o,const QModelIndex& index ) const override
 		{
@@ -384,7 +624,7 @@ namespace
 
 			if( !first ){
 
-				this->paintText( p,o,index,rect ) ;
+				this->paintText( p,o,index,rect,selected ) ;
 			}
 
 			p->restore() ;
@@ -415,24 +655,27 @@ namespace
 
 			return view && view->selectionModel() && view->selectionModel()->isSelected( index.sibling( index.row(),1 ) ) ;
 		}
-		void paintText( QPainter * p,const QStyleOptionViewItem& o,const QModelIndex& index,const QRectF& rect ) const
+		void paintText( QPainter * p,const QStyleOptionViewItem& o,const QModelIndex& index,const QRectF& rect,bool selected ) const
 		{
 			const auto& t = tokens() ;
 
-			auto state = index.data( StateRole ).toString() ;
-			auto r     = parse( index.data().toString(),index.data( TitleRole ).toString() ) ;
+			const auto state = index.data( StateRole ).toString() ;
+			const auto st    = rowStateFromString( state ) ;
+			const auto r     = parseRowText( index.data().toString(),index.data( TitleRole ).toString() ) ;
 
-			auto running = state == "Running" ;
-			auto ok      = state == "FinishedWithSuccess" ;
-			auto failed  = state == "FinishedWithError" ;
-			auto stopped = state == "FinishedCancelled" ;
-			auto ltr     = o.direction == Qt::LeftToRight ;
+			const bool running = st == RowState::Running ;
+			const bool ok      = st == RowState::Succeeded ;
+			const bool failed  = st == RowState::Failed ;
+			const bool stopped = st == RowState::Cancelled ;
+			const bool ltr     = o.direction == Qt::LeftToRight ;
 
 			auto inner = rect.adjusted( padding,padding,-padding,-padding ) ;
 
 			const auto& motion = m_clock->update( index,state,r.percent ) ;
 
-			if( ok || failed || stopped || running ){
+			const bool hasStatusIcon = ok || failed || stopped || running ;
+
+			if( hasStatusIcon ){
 
 				auto name  = ok ? "circle-check" : failed ? "circle-alert" : stopped ? "circle-x" : "download" ;
 				auto color = ok ? t.success : failed ? t.danger : stopped ? t.muted : t.accent ;
@@ -456,6 +699,10 @@ namespace
 				inner.adjust( ltr ? 0 : 28,0,ltr ? -28 : 0,0 ) ;
 			}
 
+			const auto buttons = actionButtonsFor( index,m_actions ) ;
+			const qreal actionAlpha = selected ? 1.0 : motion.hover ;
+			const qreal reservedActions = ( !buttons.isEmpty() && actionAlpha > 0.01 ) ? actionAreaWidth( buttons.size() ) : 0.0 ;
+
 			auto align = Qt::AlignVCenter | QStyle::visualAlignment( o.direction,Qt::AlignLeft ) | Qt::TextSingleLine | Qt::TextDontClip ;
 
 			auto y = inner.top() ;
@@ -475,7 +722,59 @@ namespace
 			p->setFont( font ) ;
 			p->setPen( t.text ) ;
 
-			draw( QFontMetricsF( p->font(),p->device() ),r.title,4 ) ;
+			const QFontMetricsF titleFm( p->font(),p->device() ) ;
+			const QFontMetricsF metricFm( base,p->device() ) ;
+
+			const qreal headerAvail = qMax< qreal >( 0.0,inner.width() - reservedActions ) ;
+			const qreal headerLeft  = ltr ? inner.left() : inner.left() + reservedActions ;
+
+			if( running && !r.metric.isEmpty() && headerAvail > 60.0 ){
+
+				const qreal metricW = qMin( headerAvail * 0.45,metricFm.boundingRect( r.metric ).width() + 2.0 ) ;
+				const qreal titleW  = qMax< qreal >( 0.0,headerAvail - metricW - 10.0 ) ;
+
+				const QRectF titleRect( ltr ? headerLeft : headerLeft + metricW + 10.0,y,titleW,titleFm.height() ) ;
+				p->drawText( titleRect,static_cast< int >( align ),titleFm.elidedText( r.title,Qt::ElideRight,titleW ) ) ;
+
+				p->setFont( base ) ;
+				p->setPen( t.muted ) ;
+
+				const auto metricAlign = Qt::AlignVCenter | QStyle::visualAlignment( o.direction,Qt::AlignRight ) | Qt::TextSingleLine | Qt::TextDontClip ;
+				const QRectF metricRect( ltr ? headerLeft + titleW + 10.0 : headerLeft,y,metricW,titleFm.height() ) ;
+				p->drawText( metricRect,static_cast< int >( metricAlign ),metricFm.elidedText( r.metric,Qt::ElideRight,metricW ) ) ;
+
+				y += titleFm.height() + 4 ;
+
+			}else{
+
+				const QRectF titleRect( headerLeft,y,headerAvail,titleFm.height() ) ;
+				p->drawText( titleRect,static_cast< int >( align ),titleFm.elidedText( r.title,Qt::ElideRight,headerAvail ) ) ;
+
+				y += titleFm.height() + 4 ;
+			}
+
+			if( !buttons.isEmpty() && actionAlpha > 0.01 ){
+
+				const auto rects = actionRects( rect,ltr,buttons.size(),hasStatusIcon ) ;
+
+				for( int i = 0 ; i < buttons.size() && i < rects.size() ; i++ ){
+
+					const QRectF br = rects[ i ] ;
+					const bool hoveredBtn = br.contains( m_clock->hoverPos() ) ;
+					const bool destructive = ( buttons[ i ].kind == CardAction::Cancel || buttons[ i ].kind == CardAction::Remove ) ;
+					const QColor iconColor = ( hoveredBtn && destructive ) ? t.danger : t.text ;
+
+					p->save() ;
+					p->setOpacity( p->opacity() * actionAlpha ) ;
+					p->setPen( QPen( hoveredBtn ? t.muted : t.border,1 ) ) ;
+					p->setBrush( hoveredBtn ? t.hover : t.field ) ;
+					p->drawRoundedRect( br,8,8 ) ;
+					p->setRenderHint( QPainter::SmoothPixmapTransform ) ;
+					p->drawPixmap( QPointF( br.center().x() - 7.5,br.center().y() - 7.5 ),
+						       pixmap( buttons[ i ].iconName,iconColor,15 ) ) ;
+					p->restore() ;
+				}
+			}
 
 			p->setFont( base ) ;
 			p->setPen( failed ? t.danger : t.muted ) ;
@@ -502,6 +801,9 @@ namespace
 			}
 		}
 		RowClock * m_clock ;
+		RowCardActions m_actions ;
+		mutable QPersistentModelIndex m_pressedIndex ;
+		mutable int m_pressedBtn = -1 ;
 	} ;
 
 	// The other tables: one rounded row that lights up under the mouse
@@ -509,7 +811,7 @@ namespace
 	{
 	public:
 		PlainDelegate( QTableWidget * t,bool leading ) :
-			QStyledItemDelegate( t ),m_clock( new RowClock( t ) ),m_leading( leading )
+			QStyledItemDelegate( t ),m_clock( new RowClock( t,this ) ),m_leading( leading )
 		{
 		}
 		void paint( QPainter * p,const QStyleOptionViewItem& o,const QModelIndex& index ) const override
@@ -619,8 +921,13 @@ void installPlainRows( QTableWidget * t,bool leading )
 
 void installRowDelegate( QTableWidget * t )
 {
+	installRowDelegate( t,RowCardActions{} ) ;
+}
+
+void installRowDelegate( QTableWidget * t,const RowCardActions& actions )
+{
 	t->setProperty( "modern","cards" ) ;
-	t->setItemDelegate( new RowDelegate( t ) ) ;
+	t->setItemDelegate( new RowDelegate( t,actions ) ) ;
 
 	t->horizontalHeader()->hide() ;
 	t->verticalHeader()->setMinimumSectionSize( 60 ) ;
@@ -634,8 +941,24 @@ void installRowDelegate( QTableWidget * t )
 QPixmap placeholder( const QString& iconName,int width,int height,const QColor& color )
 {
 	auto scale = qApp ? qMax( 1.0,qApp->devicePixelRatio() ) : 1.0 ;
+	const auto& bg = tokens().hover ;
 
-	QPixmap m( QSize( qRound( width * scale ),qRound( height * scale ) ) ) ;
+	const QString key = QStringLiteral( "modern_ph_%1_%2x%3_%4_%5_%6" )
+				    .arg( iconName )
+				    .arg( width )
+				    .arg( height )
+				    .arg( color.name( QColor::HexArgb ) )
+				    .arg( bg.name( QColor::HexArgb ) )
+				    .arg( scale,0,'f',2 ) ;
+
+	QPixmap m ;
+
+	if( QPixmapCache::find( key,&m ) ){
+
+		return m ;
+	}
+
+	m = QPixmap( QSize( qRound( width * scale ),qRound( height * scale ) ) ) ;
 
 	m.setDevicePixelRatio( scale ) ;
 	m.fill( Qt::transparent ) ;
@@ -644,12 +967,14 @@ QPixmap placeholder( const QString& iconName,int width,int height,const QColor& 
 
 	p.setRenderHint( QPainter::Antialiasing ) ;
 	p.setPen( Qt::NoPen ) ;
-	p.setBrush( tokens().hover ) ;
+	p.setBrush( bg ) ;
 	p.drawRoundedRect( QRectF( 0,0,width,height ),8,8 ) ;
 
 	auto size = qMin( 28,height / 2 ) ;
 
 	p.drawPixmap( ( width - size ) / 2,( height - size ) / 2,pixmap( iconName,color,size ) ) ;
+
+	QPixmapCache::insert( key,m ) ;
 
 	return m ;
 }

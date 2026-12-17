@@ -21,6 +21,51 @@
 #include "../utility.h"
 #include "../settings.h"
 
+#include <mutex>
+#include <unordered_map>
+
+namespace
+{
+struct aria2cFilterState
+{
+	size_t lastIndex = 0 ;
+	QByteArray error ;
+} ;
+
+struct aria2cFilterStateTable
+{
+	std::mutex mutex ;
+	std::unordered_map< const aria2c::aria2c_dlFilter *,aria2cFilterState > states ;
+} ;
+
+aria2cFilterStateTable& aria2cFilterStates()
+{
+	static aria2cFilterStateTable table ;
+	return table ;
+}
+
+aria2cFilterState getAria2cFilterState( const aria2c::aria2c_dlFilter * filter )
+{
+	auto& t = aria2cFilterStates() ;
+	std::lock_guard< std::mutex > lock( t.mutex ) ;
+	return t.states[ filter ] ;
+}
+
+void setAria2cFilterState( const aria2c::aria2c_dlFilter * filter,const aria2cFilterState& state )
+{
+	auto& t = aria2cFilterStates() ;
+	std::lock_guard< std::mutex > lock( t.mutex ) ;
+	t.states[ filter ] = state ;
+}
+
+void eraseAria2cFilterState( const aria2c::aria2c_dlFilter * filter )
+{
+	auto& t = aria2cFilterStates() ;
+	std::lock_guard< std::mutex > lock( t.mutex ) ;
+	t.states.erase( filter ) ;
+}
+}
+
 QJsonObject aria2c::controlStructure()
 {
 	QJsonObject oo ;
@@ -265,13 +310,13 @@ void aria2c::updateDownLoadCmdOptions( const engines::engine::baseEngine::update
 				       bool s,
 				       const QStringList& extraOpts )
 {
+	engines::engine::baseEngine::updateDownLoadCmdOptions( e,s,extraOpts ) ;
+
 	if( !e.ourOptions.contains( "-d" ) ){
 
 		e.ourOptions.append( "-d" ) ;
 		e.ourOptions.append( m_engines.Settings().downloadFolder() ) ;
 	}
-
-	engines::engine::baseEngine::updateDownLoadCmdOptions( e,s,extraOpts ) ;
 }
 
 aria2c::aria2c_dlFilter::aria2c_dlFilter( settings&,const engines::engine& engine,int id ) :
@@ -285,9 +330,27 @@ const QByteArray& aria2c::aria2c_dlFilter::operator()( Logger::Data& s )
 {
 	const auto data = s.toStringList() ;
 
-	for( const auto& m : data ){
+	auto state = getAria2cFilterState( this ) ;
 
-		const auto& e = m.data() ;
+	if( state.lastIndex > data.size() ){
+
+		state.lastIndex = data.size() ;
+	}
+
+	struct stateUpdater
+	{
+		const aria2c_dlFilter * self ;
+		aria2cFilterState& state ;
+		~stateUpdater()
+		{
+			setAria2cFilterState( self,state ) ;
+		}
+	} updater{ this,state } ;
+
+	while( state.lastIndex < data.size() ){
+
+		const auto& e = data[ state.lastIndex ] ;
+		state.lastIndex++ ;
 
 		if( e.contains( " Download complete: " ) ){
 
@@ -295,17 +358,21 @@ const QByteArray& aria2c::aria2c_dlFilter::operator()( Logger::Data& s )
 
 			s.addFileName( m_fileName ) ;
 
-			break ;
-
 		}else if( e.contains( "Unrecognized URI or unsupported protocol" ) ){
 
-			m_tmp = "Unrecognized URI or unsupported protocol" ;
+			state.error = "Unrecognized URI or unsupported protocol" ;
+			m_tmp = state.error ;
 			return m_tmp ;
 
 		}else if( e.contains( "failed:No address returned" ) ){
 
-			m_tmp = "failed:No address returned" ;
+			state.error = "failed:No address returned" ;
+			m_tmp = state.error ;
 			return m_tmp ;
+
+		}else if( e.contains( "[ERROR]" ) ){
+
+			state.error = e ;
 		}
 	}
 
@@ -335,6 +402,15 @@ const QByteArray& aria2c::aria2c_dlFilter::operator()( Logger::Data& s )
 		return m_tmp ;
 	}
 
+	if( !state.error.isEmpty() ){
+
+		if( m_fileName.isEmpty() || ( s.doneDownloading() && utility::stringConstants::downloadFailed( s.lastText() ) ) ){
+
+			m_tmp = state.error ;
+			return m_tmp ;
+		}
+	}
+
 	if( m_fileName.isEmpty() ){
 
 		return m_preProcessing.text() ;
@@ -345,4 +421,5 @@ const QByteArray& aria2c::aria2c_dlFilter::operator()( Logger::Data& s )
 
 aria2c::aria2c_dlFilter::~aria2c_dlFilter()
 {
+	eraseAria2cFilterState( this ) ;
 }

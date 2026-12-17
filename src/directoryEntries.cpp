@@ -22,6 +22,7 @@
 #include "utils/miscellaneous.hpp"
 
 #include <QDir>
+#include <QFileInfo>
 
 #include <cstring>
 #include <cwchar>
@@ -65,22 +66,28 @@ public:
 private:
 	std::wstring setPath( const QString& path )
 	{
-		QString prefixed ;
+		if( path.startsWith( QLatin1String( "\\\\?\\" ) ) ){
 
-		if( path.startsWith( "\\\\?\\" ) ){
-
-			prefixed = path ;
-
-		}else if( path.startsWith( "//" ) || path.startsWith( "\\\\" ) ){
-
-			prefixed = "\\\\?\\UNC\\" + path.mid( 2 ) ;
-		}else{
-			prefixed = "\\\\?\\" + path ;
+			return QDir::toNativeSeparators( path ).toStdWString() ;
 		}
 
-		auto e = QDir::cleanPath( prefixed ) ;
-		auto m = QDir::toNativeSeparators( e ) ;
-		return m.toStdWString() ;
+		auto clean = QDir::cleanPath( QFileInfo( path ).absoluteFilePath() ) ;
+
+		while( clean.size() > 3 && clean.endsWith( QLatin1Char( '/' ) ) ){
+
+			clean.chop( 1 ) ;
+		}
+
+		QString prefixed ;
+
+		if( clean.startsWith( QLatin1String( "//" ) ) ){
+
+			prefixed = QLatin1String( "\\\\?\\UNC\\" ) + clean.mid( 2 ) ;
+		}else{
+			prefixed = QLatin1String( "\\\\?\\" ) + clean ;
+		}
+
+		return QDir::toNativeSeparators( prefixed ).toStdWString() ;
 	}
 	class handle
 	{
@@ -127,7 +134,7 @@ private:
 	{
 		if( std::wcscmp( name,L"." ) != 0 && std::wcscmp( name,L".." ) != 0 ){
 
-			auto m = w + L'\\' + name ;
+			auto m = ( !w.empty() && w.back() == L'\\' ) ? ( w + name ) : ( w + L'\\' + name ) ;
 
 			if( data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ){
 
@@ -206,11 +213,26 @@ private:
 			filesize.LowPart = data.ftCreationTime.dwLowDateTime ;
 			filesize.HighPart = data.ftCreationTime.dwHighDateTime ;
 
+			ULARGE_INTEGER writeTime ;
+			writeTime.LowPart = data.ftLastWriteTime.dwLowDateTime ;
+			writeTime.HighPart = data.ftLastWriteTime.dwHighDateTime ;
+
+			constexpr quint64 windowsTick = 10000000ULL ;
+			constexpr quint64 secToUnixEpoch = 11644473600ULL ;
+			const quint64 writeSecs = writeTime.QuadPart / windowsTick ;
+			const qint64 modifiedSecs = ( writeSecs > secToUnixEpoch )
+				? static_cast< qint64 >( writeSecs - secToUnixEpoch )
+				: 0 ;
+
 			if( data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ){
 
-				entries.addFolder( filesize.QuadPart,QString::fromWCharArray( m ) ) ;
+				entries.addFolder( filesize.QuadPart,QString::fromWCharArray( m ),modifiedSecs ) ;
 			}else{
-				entries.addFile( filesize.QuadPart,QString::fromWCharArray( m ) ) ;
+				const qint64 fileSize = static_cast< qint64 >(
+					( static_cast< quint64 >( data.nFileSizeHigh ) << 32 ) |
+					static_cast< quint64 >( data.nFileSizeLow ) ) ;
+
+				entries.addFile( filesize.QuadPart,QString::fromWCharArray( m ),fileSize,modifiedSecs ) ;
 			}
 		}
 	}
@@ -331,11 +353,11 @@ private:
 
 					if( S_ISREG( m.st_mode ) ){
 
-						entries.addFile( m.st_ctime,name ) ;
+						entries.addFile( m.st_ctime,name,static_cast< qint64 >( m.st_size ),static_cast< qint64 >( m.st_mtime ) ) ;
 
 					}else if( S_ISDIR( m.st_mode ) ){
 
-						entries.addFolder( m.st_ctime,name ) ;
+						entries.addFolder( m.st_ctime,name,static_cast< qint64 >( m.st_mtime ) ) ;
 					}
 				}
 			}
