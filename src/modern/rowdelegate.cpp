@@ -200,7 +200,14 @@ namespace
 
 				for( int i = first ; i <= last ; i++ ){
 
-					this->row( m_table.model()->index( i,0 ) ).appear = 0 ;
+					if( m_table.rowViewportPosition( i ) >= m_table.viewport()->height() ){
+
+						break ;
+					}
+					if( !m_table.isRowHidden( i ) ){
+
+						this->row( m_table.model()->index( i,0 ) ).appear = 0 ;
+					}
 				}
 
 				this->start() ;
@@ -470,6 +477,12 @@ namespace
 		}
 		bool editorEvent( QEvent * e,QAbstractItemModel * model,const QStyleOptionViewItem& o,const QModelIndex& index ) override
 		{
+			if( e->type() == QEvent::MouseButtonPress ){
+
+				m_pressedBtn = -1 ;
+				m_pressedIndex = QPersistentModelIndex() ;
+			}
+
 			if( index.column() != 1 ){
 
 				return QStyledItemDelegate::editorEvent( e,model,o,index ) ;
@@ -534,10 +547,12 @@ namespace
 
 					const int hit = hitButton( me->pos() ) ;
 
-					if( hit >= 0 ){
+					const auto motion = m_clock->find( index ) ;
+					if( hit >= 0 && ( ( o.state & QStyle::State_Selected ) || ( motion && motion->hover > 0.01 ) ) ){
 
 						m_pressedIndex = QPersistentModelIndex( index.sibling( index.row(),0 ) ) ;
 						m_pressedBtn = hit ;
+						m_pressedAction = buttons[ hit ].kind ;
 
 						return true ;
 					}
@@ -557,6 +572,7 @@ namespace
 
 					if( pressed == index.sibling( index.row(),0 ) &&
 					    btn < rects.size() &&
+					    buttons[ btn ].kind == m_pressedAction &&
 					    rects[ btn ].contains( me->pos() ) &&
 					    buttons[ btn ].callback ){
 
@@ -699,9 +715,9 @@ namespace
 				inner.adjust( ltr ? 0 : 28,0,ltr ? -28 : 0,0 ) ;
 			}
 
-			const auto buttons = actionButtonsFor( index,m_actions ) ;
 			const qreal actionAlpha = selected ? 1.0 : motion.hover ;
-			const qreal reservedActions = ( !buttons.isEmpty() && actionAlpha > 0.01 ) ? actionAreaWidth( buttons.size() ) : 0.0 ;
+			const auto buttons = actionAlpha > 0.01 ? actionButtonsFor( index,m_actions ) : QList< CardAction >() ;
+			const qreal reservedActions = actionAreaWidth( buttons.size() ) ;
 
 			auto align = Qt::AlignVCenter | QStyle::visualAlignment( o.direction,Qt::AlignLeft ) | Qt::TextSingleLine | Qt::TextDontClip ;
 
@@ -804,6 +820,7 @@ namespace
 		RowCardActions m_actions ;
 		mutable QPersistentModelIndex m_pressedIndex ;
 		mutable int m_pressedBtn = -1 ;
+		CardAction::Kind m_pressedAction = CardAction::Open ;
 	} ;
 
 	// The other tables: one rounded row that lights up under the mouse

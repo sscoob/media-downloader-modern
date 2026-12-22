@@ -648,12 +648,7 @@ public:
 	}
 	void clear()
 	{
-		int m = m_table.rowCount() ;
-
-		for( int i = 0 ; i < m ; i++ ){
-
-			m_table.removeRow( 0 ) ;
-		}
+		m_table.setRowCount( 0 ) ;
 		m_stuff.clear() ;
 	}
 	void hideAll()

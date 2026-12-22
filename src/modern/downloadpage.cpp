@@ -63,6 +63,7 @@ namespace
 
 			m_icon = new QLabel( this ) ;
 			m_text = new QLabel( this ) ;
+			m_text->setTextFormat( Qt::PlainText ) ;
 
 			m_text->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Preferred ) ;
 
@@ -158,7 +159,7 @@ namespace
 
 			auto sync = [ this ](){ this->sync() ; } ;
 
-			QObject::connect( &m_log,&QPlainTextEdit::textChanged,this,sync ) ;
+			QObject::connect( &m_log,&QPlainTextEdit::textChanged,this,later( this,40,sync ) ) ;
 
 			new Watch( this,{ QEvent::LanguageChange },sync ) ;
 
@@ -168,7 +169,14 @@ namespace
 				this->update() ;
 			} ) ;
 
-			QObject::connect( &m_url,&QLineEdit::textChanged,this,sync ) ;
+			QObject::connect( &m_url,&QLineEdit::textChanged,this,[ this ](){
+
+				if( m_state == CardState::Failed || m_state == CardState::Cancelled ){
+
+					m_retry->setVisible( m_started && m_table.isHidden() && m_download.isEnabled() &&
+							     !m_url.text().trimmed().isEmpty() ) ;
+				}
+			} ) ;
 			new Watch( &m_cancel,{ QEvent::EnabledChange },sync ) ;
 			new Watch( &m_download,{ QEvent::EnabledChange },sync ) ;
 			new Watch( &m_table,{ QEvent::ShowToParent,QEvent::HideToParent },sync ) ;
@@ -326,7 +334,7 @@ namespace
 		void elide()
 		{
 			m_text->setText( m_text->fontMetrics().elidedText( m_full,Qt::ElideRight,qMax( 0,m_text->width() ) ) ) ;
-			m_text->setToolTip( m_full ) ;
+			m_text->setToolTip( m_full.toHtmlEscaped() ) ;
 		}
 		QPlainTextEdit& m_log ;
 		QPushButton& m_cancel ;
@@ -458,17 +466,15 @@ void buildDownloadPage( Ui::MainWindow& ui,const ShellActions& actions )
 
 		const auto links = parseWebLinks( urlEditPtr->text() ) ;
 
-		if( links.size() > 1 ){
+		if( links.size() > 1 && bdUrlEditPtr->isEnabled() && bdAddBtnPtr->isEnabled() ){
 
 			bdUrlEditPtr->setText( links.join( QLatin1Char( ' ' ) ) ) ;
+			bdAddBtnPtr->click() ;
+			if( urlEditPtr && tabPtr ){
 
-			if( bdAddBtnPtr->isEnabled() ){
-
-				bdAddBtnPtr->click() ;
+				urlEditPtr->clear() ;
+				tabPtr->setCurrentIndex( pageIndex( PageIndex::Batch ) ) ;
 			}
-
-			urlEditPtr->clear() ;
-			tabPtr->setCurrentIndex( pageIndex( PageIndex::Batch ) ) ;
 		}
 	} ) ;
 

@@ -5,6 +5,7 @@
 
 #include "theme.h"
 #include "motion.h"
+#include "widgets.h"
 
 #include <QComboBox>
 #include <QEvent>
@@ -136,7 +137,7 @@ namespace
 		t.accent      = QColor( 0xFF,0x5C,0x28 ) ;
 		t.accentHover = QColor( 0xF0,0x4C,0x17 ) ;
 		t.accentText  = QColor( 0x12,0x0A,0x06 ) ;
-		t.success     = QColor( 0x17,0x7F,0x4B ) ;
+		t.success     = QColor( 0x12,0x70,0x42 ) ;
 		t.danger      = QColor( 0xC9,0x2A,0x2A ) ;
 		t.switchOff   = QColor( 0x7C,0x7C,0x82 ) ;
 		t.switchKnob  = Qt::white ;
@@ -199,7 +200,7 @@ namespace
 		p.setColor( QPalette::Button,t.field ) ;
 		p.setColor( QPalette::ButtonText,t.text ) ;
 		p.setColor( QPalette::BrightText,t.danger ) ;
-		p.setColor( QPalette::Link,t.accent ) ;
+		p.setColor( QPalette::Link,t.dark ? t.accent : QColor( 0xB4,0x39,0x10 ) ) ;
 		p.setColor( QPalette::Highlight,t.accent ) ;
 		p.setColor( QPalette::HighlightedText,t.accentText ) ;
 		p.setColor( QPalette::PlaceholderText,t.muted ) ;
@@ -260,7 +261,7 @@ QPushButton { border: 1px solid transparent; padding: 0 16px; min-height: 36px; 
 QPushButton[modern="primary"] { font-weight: 600; padding: 0 20px; }
 QPushButton[modern="ghost"] { padding: 0 10px; }
 QPushButton[modern="icon"] { padding: 0; min-width: 36px; max-width: 36px; }
-QPushButton[modern="chip"] { min-height: 32px; padding: 0 14px; }
+QPushButton[modern="chip"] { min-height: 32px; padding: 0 10px; }
 QPushButton[modern="nav"] { min-height: 40px; padding: 0; }
 QPushButton::menu-indicator { image: none; width: 0; }
 QPushButton[hasMenu="true"] { padding-right: 30px; }
@@ -469,7 +470,7 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 		}
 		void open( bool e )
 		{
-			if( e == m_open ){
+			if( !m_dialog || e == m_open ){
 
 				return ;
 			}
@@ -594,7 +595,7 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 			QVector< QWidget * > chain ;
 			QWidget * cur = m_dialog ;
 
-			for( int guard = 0 ; cur && guard < 512 ; ++guard ){
+			while( cur ){
 
 				if( cur != m_dialog && m_dialog->isAncestorOf( cur ) ){
 
@@ -665,7 +666,7 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 			QFrame::mousePressEvent( e ) ;
 		}
 	private:
-		QFrame * m_dialog = nullptr ;
+		QPointer< QFrame > m_dialog ;
 		QPointer< QAbstractButton > m_cancel ;
 		QPointer< QWidget > m_prevFocus ;
 		Ease * m_shade ;
@@ -840,17 +841,13 @@ void refreshTheme( QWidget * window )
 			continue ;
 		}
 
-		g_themeListeners[ i ].callback() ;
+		const auto callback = g_themeListeners[ i ].callback ;
+		callback() ;
 	}
 
 	applyWindowChrome( window ) ;
 
 	window->update() ;
-
-	for( auto w : window->findChildren< QWidget * >() ){
-
-		w->update() ;
-	}
 }
 
 void applyWindowChrome( QWidget * window )
@@ -1066,8 +1063,15 @@ QVBoxLayout * pageLayout( QWidget * page )
 {
 	auto m = new QVBoxLayout( page ) ;
 
-	m->setContentsMargins( 32,28,32,24 ) ;
-	m->setSpacing( 14 ) ;
+	auto fit = [ page,m ](){
+
+		const bool compact = page->width() < 760 ;
+		const int side = compact ? 18 : pageMarginH ;
+		m->setContentsMargins( side,compact ? 16 : pageMarginTop,side,compact ? 16 : pageMarginBottom ) ;
+		m->setSpacing( compact ? 10 : 14 ) ;
+	} ;
+	new Watch( page,{ QEvent::Resize },fit ) ;
+	fit() ;
 
 	return m ;
 }

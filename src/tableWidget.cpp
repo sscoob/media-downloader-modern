@@ -525,13 +525,7 @@ void tableWidget::selectRow( QTableWidgetItem * current,QTableWidgetItem * previ
 
 void tableWidget::clear()
 {
-	int m = m_table.rowCount() ;
-
-	for( int i = 0 ; i < m ; i++ ){
-
-		m_table.removeRow( 0 ) ;
-	}
-
+	m_table.setRowCount( 0 ) ;
 	m_items.clear() ;
 }
 
@@ -607,6 +601,14 @@ void tableWidget::hideRow( int row )
 	}
 
 	m_table.hideRow( row ) ;
+
+	if( auto item = m_table.item( row,1 ) ){
+
+		if( item->data( modern::FilterHiddenRole ).toBool() ){
+
+			item->setData( modern::FilterHiddenRole,false ) ;
+		}
+	}
 
 	for( int i = row + 1 ; i < m_table.rowCount() ; i++ ){
 

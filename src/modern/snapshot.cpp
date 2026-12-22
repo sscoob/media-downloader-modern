@@ -10,6 +10,7 @@
 #include "widgets.h"
 
 #include <QApplication>
+#include <QButtonGroup>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDir>
@@ -39,7 +40,12 @@ void startSnapshots( QWidget * window )
 	}
 
 	QDir().mkpath( dir ) ;
-	QFile::remove( dir + "/checks.txt" ) ;
+	QFile results( dir + "/checks.txt" ) ;
+	if( !results.open( QIODevice::WriteOnly | QIODevice::Truncate ) ){
+
+		qFatal( "snapshot: cannot write checks.txt" ) ;
+	}
+	results.close() ;
 
 	auto find = [ window ]( const char * name ){
 
@@ -58,7 +64,10 @@ void startSnapshots( QWidget * window )
 
 	auto shot = [ window,dir ]( const QString& name ){
 
-		window->grab().save( dir + "/" + name + ".png" ) ;
+		if( !window->grab().save( dir + "/" + name + ".png" ) ){
+
+			qFatal( "snapshot: cannot save %s",qPrintable( name ) ) ;
+		}
 
 		qInfo( "snapshot: %s",qPrintable( name ) ) ;
 	} ;
@@ -250,6 +259,30 @@ void startSnapshots( QWidget * window )
 			check( "Batch search sets FilterHiddenRole on hidden col 1 rows",hiddenFlagged >= 2 ) ;
 			e->clear() ;
 			check( "Clearing Batch search restores all rows",!table->isRowHidden( 0 ) ) ;
+			table->hideRow( 0 ) ;
+			e->setText( "no-such-download-710" ) ;
+			auto empty = table->findChild< QWidget * >( "modernEmptyState" ) ;
+			check( "Batch displays the filtered empty state",empty && empty->isVisible() ) ;
+			e->clear() ;
+			check( "Clearing search preserves manual hides",table->isRowHidden( 0 ) && empty && empty->isHidden() ) ;
+			table->showRow( 0 ) ;
+
+			auto group = e->parentWidget()->findChild< QButtonGroup * >() ;
+			if( group && group->button( 3 ) && table->item( 0,1 ) ){
+
+				auto item = table->item( 0,1 ) ;
+				const auto original = item->data( StateRole ) ;
+				group->button( 3 )->setChecked( true ) ;
+				item->setData( StateRole,"FinishedWithSuccess" ) ;
+				check( "Done filter follows state changes",!table->isRowHidden( 0 ) ) ;
+				item->setData( StateRole,"Running" ) ;
+				check( "Done filter hides resumed rows",table->isRowHidden( 0 ) ) ;
+				item->setData( StateRole,original ) ;
+				key( Qt::Key_Escape ) ;
+				check( "Esc resets Batch status",group->checkedId() == 0 && !table->isRowHidden( 0 ) ) ;
+			}else{
+				check( "Batch status controls available",false ) ;
+			}
 		}
 
 		pages->setCurrentIndex( pageIndex( PageIndex::Settings ) ) ;
@@ -274,6 +307,8 @@ void startSnapshots( QWidget * window )
 			table->insertRow( 1 ) ;
 			table->setItem( 1,0,new QTableWidgetItem( QString() ) ) ;
 			table->setItem( 1,1,new QTableWidgetItem( QStringLiteral( "demo-song.mp3" ) ) ) ;
+			table->item( 0,1 )->setData( MediaKindRole,1 ) ;
+			table->item( 1,1 )->setData( MediaKindRole,2 ) ;
 		}
 
 		window->setFocus() ;
@@ -287,6 +322,11 @@ void startSnapshots( QWidget * window )
 
 		if( e ){
 
+			auto group = e->parentWidget()->findChild< QButtonGroup * >() ;
+			if( group && group->button( 2 ) ){
+
+				group->button( 2 )->setChecked( true ) ;
+			}
 			e->setText( "song" ) ;
 		}
 	} ) ;
@@ -318,14 +358,60 @@ void startSnapshots( QWidget * window )
 		pages->setCurrentIndex( 0 ) ;
 	} ) ;
 	add( [ = ](){ window->resize( 1200,760 ) ; } ) ;
-	add( [ = ](){ shot( "13-wide" ) ; } ) ;
+	add( [ = ](){
+		check( "Wide window is 1200x760",window->size() == QSize( 1200,760 ) ) ;
+		shot( "13-wide" ) ;
+	} ) ;
 	add( [ = ](){ window->resize( 780,600 ) ; } ) ;
 	add( [ = ](){
-		check( "Window minimum size fits 780x600",window->minimumWidth() <= 780 && window->minimumHeight() <= 600 ) ;
+		check( "Compact window is 780x600",window->size() == QSize( 780,600 ) ) ;
 		shot( "14-compact-download" ) ;
+		auto page = pages->currentWidget() ;
+		auto clip = page->findChild< QPushButton * >( "modernClipButton" ) ;
+		auto from = page->findChild< QLineEdit * >( "modernClipStart" ) ;
+		auto to = page->findChild< QLineEdit * >( "modernClipEnd" ) ;
+		auto options = qobject_cast< QLineEdit * >( find( "lineEditOptions" ) ) ;
+		check( "Compact clip controls available",clip && clip->isVisible() && from && to && options ) ;
+		if( clip && from && to && options ){
+
+			clip->click() ;
+			const QString base = QStringLiteral( "-o \"my  --write-subs template\" --download-sections intro" ) ;
+			options->setText( base + " --download-sections *00:00:10-00:00:35 --write-subs --embed-subs" ) ;
+			check( "Clip fields restore from options",from->text() == "00:00:10" && to->text() == "00:00:35" ) ;
+			to->setText( "5" ) ;
+			check( "Reversed clip preserves template and named chapter",options->text() == base + " --write-subs --embed-subs" ) ;
+			to->setText( "1:10" ) ;
+			check( "Clip updates without duplicate flags",options->text() == base + " --download-sections *00:00:10-00:01:10 --write-subs --embed-subs" ) ;
+		}
+	} ) ;
+	add( [ = ](){
+		shot( "14b-compact-clip" ) ;
+		auto clip = pages->currentWidget()->findChild< QPushButton * >( "modernClipButton" ) ;
+		if( clip ){
+
+			static_cast< QLineEdit * >( find( "lineEditOptions" ) )->clear() ;
+			check( "Clearing options resets the clip indicator",!clip->property( prop::badge ).toBool() ) ;
+			clip->setChecked( false ) ;
+		}
 	} ) ;
 	add( [ = ](){ pages->setCurrentIndex( 1 ) ; } ) ;
-	add( [ = ](){ shot( "15-compact-batch" ) ; } ) ;
+	add( [ = ](){
+		auto table = static_cast< QTableWidget * >( find( "tableWidgetBD" ) ) ;
+		table->selectAll() ;
+	} ) ;
+	add( [ = ](){
+		auto page = pages->currentWidget() ;
+		bool fits = true ;
+		for( auto btn : page->findChildren< QPushButton * >() ){
+
+			if( btn->isVisible() ){
+
+				fits &= page->rect().contains( QRect( btn->mapTo( page,QPoint() ),btn->size() ) ) ;
+			}
+		}
+		check( "Selected Batch actions fit the compact page",fits ) ;
+		shot( "15-compact-batch" ) ;
+	} ) ;
 	add( [ = ](){ pages->setCurrentIndex( pageIndex( PageIndex::Playlist ) ) ; } ) ;
 	add( [ = ](){ shot( "15b-compact-playlist" ) ; } ) ;
 	add( [ = ](){ pages->setCurrentIndex( 3 ) ; } ) ;
@@ -340,13 +426,25 @@ void startSnapshots( QWidget * window )
 		pages->setCurrentIndex( pageIndex( PageIndex::Download ) ) ;
 		window->resize( 1200,760 ) ;
 	} ) ;
-	add( [ = ](){ openCommandPalette( window ) ; } ) ;
+	add( [ = ](){ url->setFocus() ; key( Qt::Key_K,Qt::ControlModifier ) ; } ) ;
 	add( [ = ](){
 		check( "Command Palette opens overlay",hasActiveOverlay( window ) ) ;
 		shot( "17-command-palette" ) ;
+		auto edit = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
+		check( "Palette search takes focus",edit && edit != url ) ;
+		if( edit && edit != url ){
+
+			edit->setText( "Ctrl+3" ) ;
+			key( Qt::Key_Tab ) ;
+			key( Qt::Key_Backtab,Qt::ShiftModifier ) ;
+			check( "Tab stays inside the palette",edit->hasFocus() ) ;
+			key( Qt::Key_2,Qt::ControlModifier ) ;
+			check( "Overlay blocks navigation",pages->currentIndex() == 0 ) ;
+		}
 	} ) ;
 	add( [ = ](){ key( Qt::Key_Escape ) ; } ) ;
 	add( [ = ](){ check( "Esc closes Command Palette",!hasActiveOverlay( window ) ) ; } ) ;
+	add( [ = ](){ check( "Palette restores link focus",url->hasFocus() ) ; } ) ;
 
 	// Recent Downloads Drawer (Ctrl+H)
 	add( [ = ](){
@@ -360,9 +458,28 @@ void startSnapshots( QWidget * window )
 	add( [ = ](){
 		check( "Recent Downloads drawer opens overlay",hasActiveOverlay( window ) ) ;
 		shot( "18-recent-history" ) ;
+		auto search = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
+		check( "Recent search takes focus",search && search != url ) ;
+		if( search && search != url ){
+
+			QPointer< QWidget > sample ;
+			for( auto row : window->findChildren< QWidget * >() ){
+
+				if( row->property( "searchText" ).toString().contains( "Sample Video" ) ){
+
+					sample = row ;
+					break ;
+				}
+			}
+			search->setText( "nonexistent-710" ) ;
+			check( "Recent search hides unrelated entries",sample && sample->isHidden() ) ;
+			search->setText( "sample yt-dlp" ) ;
+			check( "Recent search reuses the matching card",sample && sample->isVisible() ) ;
+		}
 	} ) ;
 	add( [ = ](){ key( Qt::Key_Escape ) ; } ) ;
 	add( [ = ](){ check( "Esc closes Recent Downloads drawer",!hasActiveOverlay( window ) ) ; } ) ;
+	add( [ = ](){ check( "Recent restores link focus",url->hasFocus() ) ; } ) ;
 
 	// Live Theme Switch
 	auto initialThemeIndex = std::make_shared< int >( -1 ) ;
@@ -391,8 +508,27 @@ void startSnapshots( QWidget * window )
 		check( "Live theme switch to Light applied",*switchedToLight && !tokens().dark ) ;
 		shot( "19-light-download" ) ;
 
+		window->setLayoutDirection( Qt::RightToLeft ) ;
+		pages->setCurrentIndex( pageIndex( PageIndex::Playlist ) ) ;
 		auto combo = window->findChild< QComboBox * >( "comboBoxConfigureDarkTheme" ) ;
+		if( combo ){
 
+			for( int i = 0 ; i < combo->count() ; ++i ){
+
+				if( combo->itemData( i ).toString() == "Pure Dark" || combo->itemText( i ) == "Pure Dark" ){
+
+					combo->setCurrentIndex( i ) ;
+					break ;
+				}
+			}
+		}
+	} ) ;
+	add( [ = ](){
+		check( "Pure Dark uses a black background",tokens().dark && tokens().window == QColor( Qt::black ) ) ;
+		check( "Playlist inherits RTL",pages->currentWidget()->isRightToLeft() ) ;
+		shot( "20-pure-dark-rtl-playlist" ) ;
+		window->unsetLayoutDirection() ;
+		auto combo = window->findChild< QComboBox * >( "comboBoxConfigureDarkTheme" ) ;
 		if( combo && *initialThemeIndex >= 0 ){
 
 			combo->setCurrentIndex( *initialThemeIndex ) ;

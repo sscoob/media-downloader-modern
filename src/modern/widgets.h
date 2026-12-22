@@ -57,6 +57,9 @@ namespace modern
 	// "target" is visible only while the download code keeps "source" visible.
 	void showTogether( QWidget * source,QWidget * target ) ;
 
+// Keep secondary actions reachable in narrow toolbars.
+void compactAction( QWidget * page,QPushButton * button ) ;
+
 	// A button that is only on screen while it can be used, like Cancel.
 	void hideWhenDisabled( QPushButton * ) ;
 

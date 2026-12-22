@@ -167,7 +167,8 @@ namespace
 		search->setPlaceholderText( QObject::tr( "Search list" ) ) ;
 		search->setClearButtonEnabled( true ) ;
 		search->setProperty( "modernSearch",true ) ;
-		search->setMinimumWidth( 160 ) ;
+		search->setMinimumWidth( 100 ) ;
+		search->setAccessibleName( search->placeholderText() ) ;
 		search->setMaximumWidth( 260 ) ;
 
 		auto esc = new QShortcut( QKeySequence( Qt::Key_Escape ),search ) ;
@@ -193,7 +194,8 @@ namespace
 			return b ;
 		} ;
 
-		makeChip( QObject::tr( "All" ),FilterStatus::All,true ) ;
+		auto all = makeChip( QObject::tr( "All" ),FilterStatus::All,true ) ;
+		QObject::connect( esc,&QShortcut::activated,all,[ all ](){ all->setChecked( true ) ; } ) ;
 		makeChip( QObject::tr( "Active" ),FilterStatus::Active,false ) ;
 		makeChip( QObject::tr( "Failed" ),FilterStatus::Failed,false ) ;
 		makeChip( QObject::tr( "Done" ),FilterStatus::Done,false ) ;
@@ -230,14 +232,11 @@ namespace
 
 			auto syncBadge = [ btnPtr ]( bool checked ){
 
-				if( !btnPtr ){
+				if( btnPtr && btnPtr->property( prop::badge ).toBool() != checked ){
 
-					return ;
+					btnPtr->setProperty( prop::badge,checked ) ;
+					btnPtr->update() ;
 				}
-
-				btnPtr->setProperty( prop::badge,checked ) ;
-				btnPtr->style()->unpolish( btnPtr ) ;
-				btnPtr->style()->polish( btnPtr ) ;
 			} ;
 
 			autoCatchBtn->setChecked( cfg.monitorClipboard->isChecked() ) ;
@@ -288,6 +287,11 @@ namespace
 			layout->addWidget( exportBtn ) ;
 		}
 
+		for( auto button : bar->findChildren< QPushButton * >( QString(),Qt::FindDirectChildrenOnly ) ){
+
+			compactAction( page,button ) ;
+		}
+
 		QPointer< QTableWidget > tablePtr( table ) ;
 		QPointer< QWidget > filterGroupPtr( filterGroup ) ;
 		QPointer< QLineEdit > searchPtr( search ) ;
@@ -304,19 +308,18 @@ namespace
 			}
 
 			int count = 0 ;
-			auto sel = tablePtr->selectionModel() ;
-			auto model = tablePtr->model() ;
+			for( const auto& range : tablePtr->selectedRanges() ){
 
-			if( sel && model ){
+				if( range.leftColumn() > 1 || range.rightColumn() < 1 ){
 
-				const int rows = tablePtr->rowCount() ;
+					continue ;
+				}
 
-				for( int i = firstItemRow ; i < rows ; i++ ){
+				for( int i = qMax( firstItemRow,range.topRow() ) ; i <= range.bottomRow() && count < 2 ; ++i ){
 
-					if( !tablePtr->isRowHidden( i ) &&
-					    ( sel->isRowSelected( i,QModelIndex() ) || sel->isSelected( model->index( i,1 ) ) ) ){
+					if( !tablePtr->isRowHidden( i ) ){
 
-						count++ ;
+						++count ;
 					}
 				}
 			}
@@ -324,7 +327,8 @@ namespace
 			downloadSelPtr->setVisible( count >= 2 ) ;
 		} ;
 
-		auto applyFilter = [ tablePtr,filterGroupPtr,searchPtr,statusGroupPtr,exportPtr,updateSelectedBtn,firstItemRow ](){
+		auto scheduleSelection = later( bar,0,updateSelectedBtn ) ;
+		auto applyFilter = [ tablePtr,filterGroupPtr,searchPtr,statusGroupPtr,exportPtr,scheduleSelection,firstItemRow ]( int first,int last ){
 
 			if( !tablePtr || !filterGroupPtr || !searchPtr || !statusGroupPtr ){
 
@@ -346,21 +350,25 @@ namespace
 			auto sel = tablePtr->selectionModel() ;
 			auto model = tablePtr->model() ;
 
-			for( int i = firstItemRow ; i < rows ; i++ ){
+			QItemSelection deselect ;
+			for( int i = qMax( first,firstItemRow ) ; i < rows && i <= last ; i++ ){
 
 				auto item0 = tablePtr->item( i,0 ) ;
 				auto item1 = tablePtr->item( i,1 ) ;
-				auto filterItem = item1 ? item1 : item0 ;
+				if( !item1 ){
+
+					continue ;
+				}
 
 				bool matchesSearch = true ;
 
 				if( !query.isEmpty() ){
 
-					const bool inCol1 = item1 && item1->text().contains( query,Qt::CaseInsensitive ) ;
+					const bool inCol1 = item1->text().contains( query,Qt::CaseInsensitive ) ;
 					const bool inTitle = ( item0 && item0->data( TitleRole ).toString().contains( query,Qt::CaseInsensitive ) ) ||
-							     ( item1 && item1->data( TitleRole ).toString().contains( query,Qt::CaseInsensitive ) ) ;
+							     ( item1->data( TitleRole ).toString().contains( query,Qt::CaseInsensitive ) ) ;
 					const bool inUrl = ( item0 && item0->data( UrlRole ).toString().contains( query,Qt::CaseInsensitive ) ) ||
-							   ( item1 && item1->data( UrlRole ).toString().contains( query,Qt::CaseInsensitive ) ) ;
+							   ( item1->data( UrlRole ).toString().contains( query,Qt::CaseInsensitive ) ) ;
 
 					matchesSearch = inCol1 || inTitle || inUrl ;
 				}
@@ -388,55 +396,82 @@ namespace
 				}
 
 				const bool shouldHide = !( matchesSearch && matchesStatus ) ;
-				const bool wasFilterHidden = filterItem && filterItem->data( FilterHiddenRole ).toBool() ;
+				const bool filtered = item1->data( FilterHiddenRole ).toBool() ;
+				const bool hidden = tablePtr->isRowHidden( i ) ;
 
-				if( shouldHide ){
+				// A controller or the user can also hide a row.
+				if( hidden && !filtered ){
 
-					if( filterItem && !wasFilterHidden ){
+					continue ;
+				}
 
-						filterItem->setData( FilterHiddenRole,true ) ;
-					}
+				if( shouldHide != filtered ){
 
-					if( !tablePtr->isRowHidden( i ) ){
+					item1->setData( FilterHiddenRole,shouldHide ) ;
+				}
 
-						tablePtr->setRowHidden( i,true ) ;
-					}
+				if( hidden != shouldHide ){
 
-					if( sel && model ){
+					tablePtr->setRowHidden( i,shouldHide ) ;
+				}
 
-						sel->select( model->index( i,0 ),QItemSelectionModel::Deselect | QItemSelectionModel::Rows ) ;
-					}
+				if( shouldHide && sel && model && sel->rowIntersectsSelection( i,QModelIndex() ) ){
 
-				}else if( wasFilterHidden ){
-
-					filterItem->setData( FilterHiddenRole,false ) ;
-
-					if( tablePtr->isRowHidden( i ) ){
-
-						tablePtr->setRowHidden( i,false ) ;
-					}
+					deselect.select( model->index( i,0 ),model->index( i,tablePtr->columnCount() - 1 ) ) ;
 				}
 			}
 
-			updateSelectedBtn() ;
+			if( !deselect.isEmpty() ){
+
+				sel->select( deselect,QItemSelectionModel::Deselect ) ;
+			}
+
+			refreshEmptyState( tablePtr ) ;
+			scheduleSelection() ;
 		} ;
 
-		QObject::connect( search,&QLineEdit::textChanged,bar,applyFilter ) ;
+		auto refresh = [ tablePtr,applyFilter ](){
 
+			if( tablePtr ){
+
+				applyFilter( 0,tablePtr->rowCount() - 1 ) ;
+			}
+		} ;
+
+		QObject::connect( search,&QLineEdit::textChanged,bar,refresh ) ;
 		for( auto btn : statusGroup->buttons() ){
 
-			QObject::connect( btn,&QAbstractButton::clicked,bar,applyFilter ) ;
+			QObject::connect( btn,&QAbstractButton::toggled,bar,[ refresh ]( bool checked ){
+
+				if( checked ){
+
+					refresh() ;
+				}
+			} ) ;
 		}
 
-		if( table->selectionModel() ){
+		QObject::connect( table->selectionModel(),&QItemSelectionModel::selectionChanged,bar,scheduleSelection ) ;
+		auto model = table->model() ;
+		QObject::connect( model,&QAbstractItemModel::dataChanged,bar,
+			[ applyFilter,searchPtr,statusGroupPtr ]( const QModelIndex& a,const QModelIndex& b,const QVector< int >& roles ){
 
-			QObject::connect( table->selectionModel(),&QItemSelectionModel::selectionChanged,bar,updateSelectedBtn ) ;
-		}
+			if( !searchPtr || !statusGroupPtr || ( roles.size() == 1 && roles.first() == FilterHiddenRole ) ){
 
-		auto deferredApply = later( bar,40,applyFilter ) ;
-		onTableChange( table,bar,deferredApply ) ;
+				return ;
+			}
 
-		applyFilter() ;
+			if( !searchPtr->text().isEmpty() || statusGroupPtr->checkedId() != 0 ){
+
+				applyFilter( a.row(),b.row() ) ;
+			}
+		} ) ;
+
+		auto deferredApply = later( bar,40,refresh ) ;
+		QObject::connect( model,&QAbstractItemModel::rowsInserted,bar,
+			[ applyFilter ]( const QModelIndex&,int first,int last ){ applyFilter( first,last ) ; } ) ;
+		QObject::connect( model,&QAbstractItemModel::rowsRemoved,bar,deferredApply ) ;
+		QObject::connect( model,&QAbstractItemModel::modelReset,bar,deferredApply ) ;
+		refresh() ;
 
 		return bar ;
 	}

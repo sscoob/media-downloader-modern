@@ -30,7 +30,7 @@
 #include <QPalette>
 #include <QPointer>
 #include <QPushButton>
-#include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QUrl>
@@ -221,6 +221,7 @@ public:
 		m_search = new QLineEdit( m_dialog ) ;
 		m_search->setPlaceholderText( QObject::tr( "Search recent downloads" ) ) ;
 		m_search->setClearButtonEnabled( true ) ;
+		m_search->setAccessibleName( m_search->placeholderText() ) ;
 		root->addWidget( m_search ) ;
 
 		m_scroll = new QScrollArea( m_dialog ) ;
@@ -271,23 +272,7 @@ public:
 
 		QObject::connect( m_search,&QLineEdit::textChanged,this,[ this ](){
 
-			populate() ;
-		} ) ;
-
-		auto prevFocus = std::make_shared< QPointer< QWidget > >() ;
-
-		new Watch( m_trigger,{ QEvent::ShowToParent,QEvent::HideToParent },[ this,prevFocus ](){
-
-			if( !m_trigger->isHidden() ){
-
-				*prevFocus = QApplication::focusWidget() ;
-				m_search->setFocus( Qt::ShortcutFocusReason ) ;
-				m_search->selectAll() ;
-			}else if( *prevFocus && ( *prevFocus )->isVisible() ){
-
-				( *prevFocus )->setFocus() ;
-				prevFocus->clear() ;
-			}
+			filterRows() ;
 		} ) ;
 
 		new Watch( m_dialog,{ QEvent::LanguageChange },[ this ](){
@@ -297,7 +282,10 @@ public:
 
 		onThemeChanged( m_dialog,[ this ](){
 
-			populate() ;
+			if( !m_trigger->isHidden() ){
+
+				populate() ;
+			}
 		} ) ;
 	}
 
@@ -310,6 +298,7 @@ public:
 		}
 
 		ensureLoaded() ;
+		const QSignalBlocker block( m_search ) ;
 		m_search->clear() ;
 		populate() ;
 		m_trigger->show() ;
@@ -331,6 +320,7 @@ private:
 
 			if( QWidget * w = child->widget() ){
 
+				w->hide() ;
 				w->deleteLater() ;
 			}
 
@@ -338,46 +328,36 @@ private:
 		}
 	}
 
-	void populate()
+	void filterRows()
 	{
-		clearRows() ;
+		const auto terms = m_search->text().simplified().split( QLatin1Char( ' ' ),Qt::SkipEmptyParts ) ;
+		bool any = false ;
+		for( int i = 0 ; i < m_listLayout->count() ; ++i ){
 
-		const QString query = m_search->text().trimmed() ;
-		const QStringList terms = query.split( QRegularExpression( QStringLiteral( "\\s+" ) ),Qt::SkipEmptyParts ) ;
+			auto row = m_listLayout->itemAt( i )->widget() ;
+			if( !row ){
 
-		QList< HistoryEntry > matched ;
+				continue ;
+			}
 
-		for( const HistoryEntry& e : g_entries ){
+			const auto text = row->property( "searchText" ).toString() ;
+			bool match = true ;
+			for( const auto& term : terms ){
 
-			if( !terms.isEmpty() ){
+				if( !text.contains( term,Qt::CaseInsensitive ) ){
 
-				const QString haystack = e.title + QLatin1Char( ' ' ) +
-							 e.url + QLatin1Char( ' ' ) +
-							 e.engine + QLatin1Char( ' ' ) +
-							 e.filePath ;
-				bool ok = true ;
-
-				for( const QString& term : terms ){
-
-					if( !haystack.contains( term,Qt::CaseInsensitive ) ){
-
-						ok = false ;
-						break ;
-					}
-				}
-
-				if( !ok ){
-
-					continue ;
+					match = false ;
+					break ;
 				}
 			}
 
-			matched.append( e ) ;
+			row->setVisible( match ) ;
+			any |= match ;
 		}
 
-		m_clearBtn->setEnabled( !g_entries.isEmpty() ) ;
-
-		if( matched.isEmpty() ){
+		// Clearing always removes the whole history, never just the matches.
+		m_clearBtn->setEnabled( !g_entries.isEmpty() && terms.isEmpty() ) ;
+		if( !any ){
 
 			m_scroll->hide() ;
 			m_empty->setText( g_entries.isEmpty()
@@ -390,10 +370,14 @@ private:
 
 		m_empty->hide() ;
 		m_scroll->show() ;
-
-		for( const HistoryEntry& e : matched ){
+	}
+	void populate()
+	{
+		clearRows() ;
+		for( const HistoryEntry& e : g_entries ){
 
 			auto * row = card( m_listHost ) ;
+			row->setProperty( "searchText",QStringList{ e.title,e.url,e.engine,e.filePath }.join( ' ' ) ) ;
 			auto * rowLayout = new QHBoxLayout( row ) ;
 			rowLayout->setContentsMargins( 12,10,10,10 ) ;
 			rowLayout->setSpacing( 10 ) ;
@@ -415,6 +399,7 @@ private:
 			}
 
 			auto * titleLbl = new QLabel( row ) ;
+			titleLbl->setTextFormat( Qt::PlainText ) ;
 			QFont titleFont = titleLbl->font() ;
 			titleFont.setWeight( QFont::Medium ) ;
 			titleLbl->setFont( titleFont ) ;
@@ -422,7 +407,7 @@ private:
 			titleLbl->setText( elidedTitle ) ;
 			if( elidedTitle != rawTitle ){
 
-				titleLbl->setToolTip( rawTitle ) ;
+				titleLbl->setToolTip( rawTitle.toHtmlEscaped() ) ;
 			}
 			applyTextColor( titleLbl ) ;
 			textCol->addWidget( titleLbl ) ;
@@ -453,6 +438,7 @@ private:
 
 				const QString meta = metaParts.join( QString::fromUtf8( " \xc2\xb7 " ) ) ;
 				auto * subLbl = new QLabel( row ) ;
+				subLbl->setTextFormat( Qt::PlainText ) ;
 				QFont subFont = subLbl->font() ;
 				subFont.setPointSizeF( qMax( 8.0,subFont.pointSizeF() - 1.5 ) ) ;
 				subLbl->setFont( subFont ) ;
@@ -511,6 +497,7 @@ private:
 		}
 
 		m_listLayout->addStretch() ;
+		filterRows() ;
 	}
 
 	QWidget * m_trigger ;

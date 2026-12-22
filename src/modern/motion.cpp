@@ -607,7 +607,14 @@ namespace
 
 				auto c = nav ? blend( color,t.accent,m_check->value() ) : color ;
 
-				image = tinted( pixmap( name,Qt::black,static_cast< int >( size ) ),c ) ;
+				const auto mask = pixmap( name,Qt::black,static_cast< int >( size ) ) ;
+				if( mask.cacheKey() != m_maskKey || c != m_tint ){
+
+					m_maskKey = mask.cacheKey() ;
+					m_tint = c ;
+					m_tintedIcon = mask.isNull() ? QPixmap() : tinted( mask,c ) ;
+				}
+				image = m_tintedIcon ;
 
 			}else if( !m_button.icon().isNull() ){
 
@@ -621,10 +628,10 @@ namespace
 				size  = image.width() / image.devicePixelRatio() ;
 			}
 
-			const auto badgeOn    = nav && m_button.property( prop::badge ).toBool() ;
+			const auto badgeOn    = m_button.property( prop::badge ).toBool() ;
 			const auto badgeAlpha = badgeOn ? qBound( 0.0,m_button.property( prop::badge ).toReal(),1.0 ) : 0.0 ;
 			const auto count      = m_button.property( prop::badgeCount ).toInt() ;
-			const auto showPill   = badgeOn && m_button.width() > 100 && count > 1 ;
+			const auto showPill   = nav && badgeOn && m_button.width() > 100 && count > 1 ;
 
 			auto pillFont = font ;
 			pillFont.setPointSizeF( qMax( 8.0,font.pointSizeF() - 1.5 ) ) ;
@@ -704,9 +711,10 @@ namespace
 					p.drawText( pillRect,Qt::AlignCenter,countText ) ;
 				}else{
 
-					auto compact = m_button.width() <= 100 ;
+					auto compact = nav && m_button.width() <= 100 ;
 
-					QPointF where( compact ? r.left() + 19 : r.right() - 6,compact ? r.center().y() - 9 : r.center().y() ) ;
+					QPointF where( compact ? r.left() + 19 : r.right() - 6,
+						       !nav ? r.top() + 6 : compact ? r.center().y() - 9 : r.center().y() ) ;
 
 					if( rtl ){
 
@@ -803,6 +811,9 @@ namespace
 			this->paintLabel( p,size ) ;
 		}
 		QAbstractButton& m_button ;
+		qint64 m_maskKey = 0 ;
+		QColor m_tint ;
+		QPixmap m_tintedIcon ;
 		Ease * m_hover ;
 		Ease * m_press ;
 		Ease * m_check ;

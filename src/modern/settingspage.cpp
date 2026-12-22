@@ -35,7 +35,7 @@ public:
         : QListWidgetItem(list), tabs(tabs), index(index) {}
     QVariant data(int role) const override
     {
-        if (role == Qt::DisplayRole || role == Qt::ToolTipRole)
+        if (tabs && (role == Qt::DisplayRole || role == Qt::ToolTipRole))
             return plain(tabs->tabText(index));
         return QListWidgetItem::data(role);
     }
@@ -61,7 +61,7 @@ private:
         }
         return e;
     }
-    QTabWidget *tabs;
+    QPointer<QTabWidget> tabs;
     int index;
 };
 
@@ -507,20 +507,19 @@ void wireSettingsSearch(QWidget *page, QTabWidget *tabs, SectionList *nav, QLine
             return;
         const auto query = raw.trimmed();
         int firstMatch = -1;
+        bool currentMatches = false;
         for (int i = 0; i < navPtr->count() && i < tabsPtr->count(); ++i) {
             auto *item = navPtr->item(i);
             if (!item)
                 continue;
             const bool matched = query.isEmpty() || sectionMatchesQuery(tabsPtr->widget(i), item->text(), query);
-            auto flags = item->flags();
-            if (matched)
-                item->setFlags(flags | Qt::ItemIsEnabled);
-            else
-                item->setFlags(flags & ~Qt::ItemIsEnabled);
+            currentMatches |= matched && i == tabsPtr->currentIndex();
+            if (item->flags().testFlag(Qt::ItemIsEnabled) != matched)
+                item->setFlags(item->flags().setFlag(Qt::ItemIsEnabled, matched));
             if (matched && firstMatch < 0)
                 firstMatch = i;
         }
-        if (!query.isEmpty() && firstMatch >= 0 && tabsPtr->currentIndex() != firstMatch)
+        if (!query.isEmpty() && firstMatch >= 0 && !currentMatches)
             tabsPtr->setCurrentIndex(firstMatch);
     });
 }
@@ -592,6 +591,7 @@ void modern::buildSettingsPage(Ui::MainWindow &u, const ShellActions &actions)
     auto *search = new QLineEdit(u.tabConfigure);
     search->setPlaceholderText(QObject::tr("Find a setting"));
     search->setClearButtonEnabled(true);
+    search->setAccessibleName(search->placeholderText());
     search->setProperty("modernSearch", true);
     search->setFixedWidth(160);
 

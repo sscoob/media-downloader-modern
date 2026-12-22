@@ -265,7 +265,12 @@ QWidget * listSummaryBar( QTableWidget * t,QWidget * parent,
 
 	wrap->hide() ;
 
-	auto sync = [ t,wrap,label,retryBtn,clearBtn,retryFailed,clearDone ](){
+	auto sync = [ t = QPointer< QTableWidget >( t ),wrap,label,retryBtn,clearBtn,retryFailed,clearDone ](){
+
+		if( !t ){
+
+			return ;
+		}
 
 		int total = 0 ;
 		int done = 0 ;
@@ -528,6 +533,11 @@ namespace
 
 			for( auto t : { m_batch,m_playlist } ){
 
+				if( !t ){
+
+					continue ;
+				}
+
 				for( int i = 0 ; i < t->rowCount() ; i++ ){
 
 					auto item = t->item( i,1 ) ;
@@ -618,8 +628,8 @@ namespace
 			}
 		}
 		QWidget * m_window ;
-		QTableWidget * m_batch ;
-		QTableWidget * m_playlist ;
+		QPointer< QTableWidget > m_batch ;
+		QPointer< QTableWidget > m_playlist ;
 		std::function< void( const QString& ) > m_setTrayTooltip ;
 		Taskbar m_taskbar ;
 		bool m_busy = false ;
@@ -937,15 +947,6 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 		}
 	} ) ;
 
-	// Avoid shortcut ambiguity with any per-tab Ctrl+F shortcut
-	for( auto sc : pages->findChildren< QShortcut * >() ){
-
-		if( sc->key() == QKeySequence( QKeySequence::Find ) ){
-
-			sc->setEnabled( false ) ;
-		}
-	}
-
 	shortcut( QKeySequence::Find,[ window,pages ](){
 
 		if( hasActiveOverlay( window ) ){
@@ -1013,14 +1014,10 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 			auto e = links.value( 1 ) ;
 			auto add = adds.value( 1 ) ;
 
-			if( e && e->isVisible() && e->isEnabled() ){
+			if( e && e->isVisible() && e->isEnabled() && add && add->isVisible() && add->isEnabled() ){
 
 				e->setText( all.join( ' ' ) ) ;
-
-				if( add && add->isVisible() && add->isEnabled() ){
-
-					add->click() ;
-				}
+				add->click() ;
 
 				toast( all.size() > 1 ? QObject::tr( "Added %1 links" ).arg( all.size() ) : QObject::tr( "Added to the list" ) ) ;
 			}

@@ -1,3 +1,14 @@
+Media Downloader Modern 7.1.0
+ - Batch and Playlist filters follow status changes and keep manually hidden rows hidden.
+   Esc in search resets the text and status or file type together.
+ - Compact toolbars leave more room for links and lists. Clip and subtitle controls restore
+   saved options and preserve quoted file names and named chapter selections.
+ - The command palette and Recent Downloads return focus when closed. Searching recent
+   downloads reuses cards and protects the full history from accidental clearing.
+ - Large lists clear in one operation. Library totals and navigation updates are batched,
+   and buttons reuse tinted icons between paints.
+ - The Deno helper creates its working folder and preserves Unicode arguments.
+
 Media Downloader Modern 7.0.0
  - Flagship features:
    * Command Palette (Ctrl+K) with fuzzy search across navigation, theme switching, clipboard

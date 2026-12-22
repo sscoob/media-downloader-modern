@@ -311,18 +311,24 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
     });
 
     QPointer<QWidget> tabPtr(ui.tabLibrary);
-    auto rebuildCrumbs = [tabPtr, crumbItems, currentPath, getRootPath, navigateTo]() {
+    auto rebuildCrumbs = [tabPtr, crumbItems, currentPath, getRootPath, navigateTo,
+                          previous = QString(), previousRoot = QString(), wasRtl = false]() mutable {
         if (!tabPtr)
             return;
+        const QString cur = currentPath();
+        const QString root = getRootPath ? getRootPath() : cur;
+        const bool rtl = tabPtr->isRightToLeft();
+        if (crumbItems->count() && cur == previous && root == previousRoot && rtl == wasRtl)
+            return;
+        previous = cur;
+        previousRoot = root;
+        wasRtl = rtl;
         while (QLayoutItem *child = crumbItems->takeAt(0)) {
             if (QWidget *w = child->widget())
                 w->deleteLater();
             delete child;
         }
-        const QString cur = currentPath();
-        const QString root = getRootPath ? getRootPath() : cur;
         const auto segments = buildBreadcrumbs(root, cur);
-        const bool rtl = (tabPtr->layoutDirection() == Qt::RightToLeft);
 
         for (int i = 0; i < segments.size(); ++i) {
             if (i > 0) {
@@ -337,9 +343,11 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
                 modern::onThemeChanged(sep, updateSep);
                 crumbItems->addWidget(sep);
             }
-            const QString label = segments[i].first;
+            QString label = segments[i].first;
+        label.replace(QLatin1Char('&'), QStringLiteral("&&"));
             const QString targetPath = segments[i].second;
             auto *btn = new QPushButton(label, tabPtr);
+        btn->setToolTip(QDir::toNativeSeparators(targetPath));
             modern::setRole(btn, modern::Role::Ghost);
             btn->setCursor(Qt::PointingHandCursor);
             btn->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
@@ -374,7 +382,6 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
     });
     auto *clearSearch = new QShortcut(QKeySequence(Qt::Key_Escape), search);
     clearSearch->setContext(Qt::WidgetShortcut);
-    QObject::connect(clearSearch, &QShortcut::activated, search, &QLineEdit::clear);
     controlsBar->addWidget(search, 1);
 
     auto *chipGroup = new QButtonGroup(ui.tabLibrary);
@@ -390,7 +397,11 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
         return chip;
     };
 
-    auto *allChip = makeChip(QObject::tr("All"), -1);
+    auto *allChip = makeChip(QObject::tr("All"), -2);
+    QObject::connect(clearSearch, &QShortcut::activated, search, [search, allChip]() {
+        search->clear();
+        allChip->setChecked(true);
+    });
     makeChip(QObject::tr("Video"), 1);
     makeChip(QObject::tr("Audio"), 2);
     makeChip(QObject::tr("Folders"), 3);
@@ -524,7 +535,8 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
         countPtr->show();
     };
 
-    auto applyFilter = [tablePtr, searchPtr, groupPtr, syncCount](int first, int last) {
+    auto scheduleCount = later(ui.tabLibrary, 80, syncCount);
+    auto applyFilter = [tablePtr, searchPtr, groupPtr, scheduleCount](int first, int last) {
         if (!tablePtr || !searchPtr || !groupPtr)
             return;
         const QString query = searchPtr->text().trimmed();
@@ -537,6 +549,8 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
             const bool kindMatch = (targetKind < 0) || (rowKind == targetKind);
             const bool hidden = !(textMatch && kindMatch);
 
+            if (tablePtr->isRowHidden(i) == hidden)
+                continue;
             tablePtr->setRowHidden(i, hidden);
 
             if (hidden) {
@@ -547,7 +561,7 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
             }
         }
         refreshEmptyState(tablePtr);
-        syncCount();
+        scheduleCount();
     };
 
     QObject::connect(search, &QLineEdit::textChanged, table, [tablePtr, applyFilter]() {
@@ -571,27 +585,17 @@ void modern::buildLibraryPage(Ui::MainWindow &ui, const ShellActions &actions)
                          applyFilter(a, b);
                      });
 
-    auto scheduleCount = later(ui.tabLibrary, 80, syncCount);
     auto scheduleCrumbs = later(ui.tabLibrary, 40, rebuildCrumbs);
-    onTableChange(table, ui.tabLibrary, [scheduleCount, scheduleCrumbs]() {
-        scheduleCount();
-        scheduleCrumbs();
-    });
+    new Watch(ui.tabLibrary, {QEvent::LayoutDirectionChange, QEvent::Show}, scheduleCrumbs);
+    QObject::connect(table->model(), &QAbstractItemModel::rowsRemoved, search, scheduleCount);
+    QObject::connect(table->model(), &QAbstractItemModel::modelReset, search, scheduleCount);
+    QObject::connect(table->model(), &QAbstractItemModel::rowsInserted, search, scheduleCrumbs);
+    QObject::connect(table->model(), &QAbstractItemModel::modelReset, search, scheduleCrumbs);
     QObject::connect(table->model(), &QAbstractItemModel::headerDataChanged, ui.tabLibrary,
                      [scheduleCrumbs](Qt::Orientation, int, int) {
                          scheduleCrumbs();
                      });
     new Watch(countLabel, {QEvent::LanguageChange}, syncCount);
-
-    // Ctrl+F only while the library is on screen
-    auto *find = new QShortcut(QKeySequence::Find, ui.tabLibrary);
-    find->setContext(Qt::WindowShortcut);
-    QObject::connect(find, &QShortcut::activated, search, [searchPtr, tabPtr]() {
-        if (!tabPtr || !searchPtr || !tabPtr->isVisible() || hasActiveOverlay(tabPtr->window()))
-            return;
-        searchPtr->setFocus(Qt::ShortcutFocusReason);
-        searchPtr->selectAll();
-    });
 
     // Another folder: start over with every row
     QPointer<QPushButton> allChipPtr(allChip);

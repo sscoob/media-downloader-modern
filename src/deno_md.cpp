@@ -61,29 +61,20 @@ static QString tmpPath( const QString& basePath )
 
 int main( int argc,char * argv[] )
 {
-	auto basePath = appPath() ;
-
 	QCoreApplication app( argc,argv ) ;
-
-	Q_UNUSED( app )
-
-	QStringList args ;
-
-	for( int i = 1 ; i < argc ; i++ ){
-
-		args.append( argv[ i ] ) ;
-	}
-
+	const auto basePath = QDir( appPath() ).absolutePath() ;
+	const auto args = app.arguments().mid( 1 ) ;
 	const auto tmp = tmpPath( basePath ) ;
 
-	if( !QDir::setCurrent( tmp ) ){
+	if( !QDir().mkpath( tmp ) ){
 
-		std::cerr << "Failed to set current directory to " << tmp.toStdString() << '\n' ;
+		std::cerr << "Failed to create working directory " << tmp.toStdString() << '\n' ;
 		return 1 ;
 	}
 
 	QProcess deno ;
 
+	deno.setWorkingDirectory( tmp ) ;
 	deno.setProcessChannelMode( QProcess::ForwardedChannels ) ;
 	deno.setInputChannelMode( QProcess::ForwardedInputChannel ) ;
 
@@ -95,7 +86,11 @@ int main( int argc,char * argv[] )
 		return 1 ;
 	}
 
-	deno.waitForFinished( -1 ) ;
+	if( !deno.waitForFinished( -1 ) && deno.state() != QProcess::NotRunning ){
+
+		std::cerr << deno.errorString().toStdString() << '\n' ;
+		return 1 ;
+	}
 
 	return deno.exitStatus() == QProcess::NormalExit ? deno.exitCode() : 1 ;
 }

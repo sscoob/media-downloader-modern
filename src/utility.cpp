@@ -23,6 +23,7 @@
 #include "context.hpp"
 #include "reportFinished.h"
 #include "tableWidget.h"
+#include "modern/constants.h"
 #include "tabmanager.h"
 #include "version.h"
 #include "windows.h"
@@ -2146,7 +2147,8 @@ void utility::hideUnhideEntries( QMenu& m,tableWidget& table,int row,bool showHi
 
 			for( int row = 0 ; row < table.rowCount() ; row++ ){
 
-				if( t.isRowHidden( row ) ){
+				auto item = t.item( row,1 ) ;
+				if( t.isRowHidden( row ) && !( item && item->data( modern::FilterHiddenRole ).toBool() ) ){
 
 					t.showRow( row ) ;
 				}

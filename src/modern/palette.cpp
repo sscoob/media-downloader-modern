@@ -24,7 +24,7 @@
 #include <QPen>
 #include <QPointer>
 #include <QPushButton>
-#include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -187,7 +187,7 @@ public:
 
 	bool eventFilter( QObject * watched,QEvent * event ) override
 	{
-		if( watched != m_edit || event->type() != QEvent::KeyPress ){
+		if( !m_edit || !m_table || watched != m_edit || event->type() != QEvent::KeyPress ){
 
 			return false ;
 		}
@@ -250,9 +250,9 @@ public:
 	}
 
 private:
-	QLineEdit * m_edit ;
-	QTableWidget * m_table ;
-	QPushButton * m_close ;
+	QPointer< QLineEdit > m_edit ;
+	QPointer< QTableWidget > m_table ;
+	QPointer< QPushButton > m_close ;
 	std::function< void( int ) > m_invoke ;
 } ;
 
@@ -283,6 +283,7 @@ public:
 		m_search = new QLineEdit( m_dialog ) ;
 		m_search->setPlaceholderText( QObject::tr( "Type a command or page..." ) ) ;
 		m_search->setClearButtonEnabled( true ) ;
+		m_search->setAccessibleName( m_search->placeholderText() ) ;
 		searchRow->addWidget( m_search,1 ) ;
 
 		m_close = new QPushButton( m_dialog ) ;
@@ -331,22 +332,6 @@ public:
 			invokeRow( row ) ;
 		},m_dialog ) ;
 
-		auto prevFocus = std::make_shared< QPointer< QWidget > >() ;
-
-		new Watch( m_trigger,{ QEvent::ShowToParent,QEvent::HideToParent },[ this,prevFocus ](){
-
-			if( !m_trigger->isHidden() ){
-
-				*prevFocus = QApplication::focusWidget() ;
-				m_search->setFocus( Qt::ShortcutFocusReason ) ;
-				m_search->selectAll() ;
-			}else if( *prevFocus && ( *prevFocus )->isVisible() ){
-
-				( *prevFocus )->setFocus() ;
-				prevFocus->clear() ;
-			}
-		} ) ;
-
 		new Watch( m_dialog,{ QEvent::LanguageChange },[ this ](){
 
 			m_search->setPlaceholderText( QObject::tr( "Type a command or page..." ) ) ;
@@ -374,6 +359,7 @@ public:
 			return ;
 		}
 
+		const QSignalBlocker block( m_search ) ;
 		m_search->clear() ;
 		populate() ;
 		m_trigger->show() ;
@@ -382,8 +368,7 @@ public:
 private:
 	void populate()
 	{
-		const QString query = m_search->text().trimmed() ;
-		const QStringList terms = query.split( QRegularExpression( QStringLiteral( "\\s+" ) ),Qt::SkipEmptyParts ) ;
+		const auto terms = m_search->text().simplified().split( QLatin1Char( ' ' ),Qt::SkipEmptyParts ) ;
 
 		m_filtered.clear() ;
 
@@ -422,12 +407,18 @@ private:
 		for( int i = 0 ; i < m_filtered.size() ; ++i ){
 
 			const PaletteCommand& cmd = m_filtered[ i ] ;
-			auto * item = new QTableWidgetItem() ;
+			auto * item = m_table->item( i,0 ) ;
+			if( !item ){
+
+				item = new QTableWidgetItem() ;
+				m_table->setItem( i,0,item ) ;
+			}
+			item->setData( Qt::AccessibleTextRole,cmd.title ) ;
+			item->setToolTip( cmd.title ) ;
 			item->setData( TitleDataRole,cmd.title ) ;
 			item->setData( CategoryDataRole,cmd.category ) ;
 			item->setData( ShortcutDataRole,cmd.shortcut ) ;
 			item->setData( IconDataRole,cmd.iconName ) ;
-			m_table->setItem( i,0,item ) ;
 		}
 
 		if( m_filtered.isEmpty() ){
@@ -439,6 +430,7 @@ private:
 			m_empty->hide() ;
 			m_table->show() ;
 			m_table->selectRow( 0 ) ;
+			m_table->scrollToTop() ;
 		}
 	}
 
@@ -505,10 +497,6 @@ void openCommandPalette( QWidget * host,const QList< PaletteCommand >& commands 
 
 		sheet->setCommands( commands ) ;
 
-		if( !host->isVisible() ){
-
-			return ;
-		}
 	}
 
 	if( !host->isVisible() ){

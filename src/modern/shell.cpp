@@ -230,9 +230,9 @@ namespace
 
 			auto dot = this->makeBadge( b ) ;
 
-			auto sync = [ table,b,dot ](){
+			auto sync = [ table = QPointer< QTableWidget >( table ),b,dot ](){
 
-				if( !dot ){
+				if( !dot || !table ){
 
 					return ;
 				}
@@ -249,7 +249,11 @@ namespace
 					}
 				}
 
-				b->setProperty( prop::badgeCount,runningCount ) ;
+				if( b->property( prop::badgeCount ).toInt() != runningCount ){
+
+					b->setProperty( prop::badgeCount,runningCount ) ;
+					b->update() ;
+				}
 				dot->to( runningCount > 0 ? 1.0 : 0.0 ) ;
 			} ;
 
@@ -836,7 +840,6 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 		return cmds ;
 	} ;
 
-	openCommandPalette( window,buildCommands() ) ;
 
 	QObject::connect( g_sidebar->commandButton(),&QPushButton::clicked,window,[ win,buildCommands ](){
 

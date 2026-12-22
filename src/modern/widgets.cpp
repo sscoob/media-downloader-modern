@@ -15,6 +15,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QTimer>
 
 #include <memory>
@@ -67,6 +68,32 @@ void showTogether( QWidget * source,QWidget * target )
 	new Watch( source,{ QEvent::ShowToParent,QEvent::HideToParent },sync ) ;
 
 	sync() ;
+}
+
+void compactAction( QWidget * page,QPushButton * button )
+{
+	const auto text = button->text() ;
+	auto label = text ;
+	label.replace( "&&","&" ) ;
+	button->setAccessibleName( label ) ;
+	if( button->toolTip().isEmpty() ){
+
+		button->setToolTip( label ) ;
+	}
+
+	auto fit = [ page,button = QPointer< QPushButton >( button ),text ](){
+
+		if( button ){
+
+			const bool compact = page->width() < 860 ;
+			if( compact != button->text().isEmpty() ){
+
+				button->setText( compact ? QString() : text ) ;
+			}
+		}
+	} ;
+	new Watch( page,{ QEvent::Resize },fit ) ;
+	fit() ;
 }
 
 void hideWhenDisabled( QPushButton * w )
@@ -383,22 +410,49 @@ namespace
 		return text == e.options || ( !e.alias.isEmpty() && text.contains( e.alias ) ) ;
 	}
 
-	QString stripManagedFlags( const QString& text )
+	struct ManagedOptions
 	{
-		static const QRegularExpression sectionsRe( QStringLiteral( "(?:^|\\s)--download-sections\\s+\\S+" ) ) ;
-		static const QRegularExpression subsRe( QStringLiteral( "(?:^|\\s)--(?:write-subs|embed-subs|write-auto-subs)(?=\\s|$)" ) ) ;
+		QString base,from,to ;
+		bool subs = false ;
+		bool automatic = false ;
+	} ;
 
-		auto out = text ;
+	ManagedOptions managedOptions( const QString& text )
+	{
+		// Skip quoted arguments intact, including spaces and flag-like text in output templates.
+		static const QRegularExpression flags( QStringLiteral(
+			R"re("(?:\\.|[^"\\])*"|'[^']*'|(?:^|\s)(?:--download-sections\s+\*([\d:]+)-([\d:]+)|--(write-subs|embed-subs|write-auto-subs))(?=\s|$))re" ) ) ;
 
-		out.remove( sectionsRe ) ;
-		out.remove( subsRe ) ;
+		ManagedOptions result ;
+		auto matches = flags.globalMatch( text ) ;
+		int pos = 0 ;
+		while( matches.hasNext() ){
 
-		return out.simplified() ;
+			const auto match = matches.next() ;
+			if( !match.captured( 1 ).isEmpty() ){
+
+				result.from = match.captured( 1 ) ;
+				result.to = match.captured( 2 ) ;
+			}else if( !match.captured( 3 ).isEmpty() ){
+
+				result.subs = true ;
+				result.automatic |= match.captured( 3 ) == "write-auto-subs" ;
+			}else{
+				continue ;
+			}
+
+			result.base += text.mid( pos,match.capturedStart() - pos ) ;
+			pos = match.capturedEnd() ;
+		}
+
+		result.base += text.mid( pos ) ;
+		result.base = result.base.trimmed() ;
+		return result ;
 	}
 
 	QString appendManagedFlags( const QString& base,const QString& fromNorm,const QString& toNorm,bool subs,bool autoSubs )
 	{
-		auto out = stripManagedFlags( base ) ;
+		auto out = managedOptions( base ).base ;
 		QStringList parts ;
 
 		if( !out.isEmpty() ){
@@ -406,10 +460,7 @@ namespace
 			parts.append( out ) ;
 		}
 
-		const int fromSec = parseTimeStampSeconds( fromNorm ) ;
-		const int toSec   = parseTimeStampSeconds( toNorm ) ;
-
-		if( fromSec >= 0 && toSec > fromSec ){
+		if( !fromNorm.isEmpty() && !toNorm.isEmpty() ){
 
 			parts.append( QStringLiteral( "--download-sections *%1-%2" ).arg( fromNorm,toNorm ) ) ;
 		}
@@ -459,13 +510,15 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	auto clipLabel = new QLabel( QObject::tr( "Clip" ),clipCard ) ;
 
 	clipLabel->setProperty( "modern","caption" ) ;
-	clipLabel->setFixedWidth( 56 ) ;
+	clipLabel->setMinimumWidth( 56 ) ;
 
 	auto fromEdit = new QLineEdit( clipCard ) ;
 
 	fromEdit->setPlaceholderText( QStringLiteral( "00:00:00" ) ) ;
 	fromEdit->setAccessibleName( QObject::tr( "Start time" ) ) ;
-	fromEdit->setMaximumWidth( 100 ) ;
+	fromEdit->setMaximumWidth( 116 ) ;
+	fromEdit->setLayoutDirection( Qt::LeftToRight ) ;
+	fromEdit->setObjectName( "modernClipStart" ) ;
 
 	auto dashLabel = new QLabel( QString::fromUtf8( "\xe2\x80\x93" ),clipCard ) ;
 
@@ -473,7 +526,9 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 	toEdit->setPlaceholderText( QStringLiteral( "00:00:00" ) ) ;
 	toEdit->setAccessibleName( QObject::tr( "End time" ) ) ;
-	toEdit->setMaximumWidth( 100 ) ;
+	toEdit->setMaximumWidth( 116 ) ;
+	toEdit->setLayoutDirection( Qt::LeftToRight ) ;
+	toEdit->setObjectName( "modernClipEnd" ) ;
 
 	auto clearClip = new QPushButton( QObject::tr( "Clear" ),clipCard ) ;
 
@@ -489,7 +544,6 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	clipRow->addWidget( dashLabel ) ;
 	clipRow->addWidget( toEdit ) ;
 	clipRow->addWidget( clearClip ) ;
-	clipRow->addWidget( clipHint ) ;
 	clipRow->addStretch() ;
 
 	auto subRow       = new QHBoxLayout() ;
@@ -507,6 +561,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	subRow->addStretch() ;
 
 	clipLayout->addLayout( clipRow ) ;
+	clipLayout->addWidget( clipHint ) ;
 	clipLayout->addLayout( subRow ) ;
 
 	auto clipCol = new Collapsible( clipCard,14,area ) ;
@@ -555,6 +610,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 	setRole( clipBtn,Role::Ghost,"scissors" ) ;
 
+	clipBtn->setObjectName( "modernClipButton" ) ;
 	clipBtn->setCheckable( true ) ;
 	clipBtn->setSizePolicy( QSizePolicy::Fixed,QSizePolicy::Fixed ) ;
 
@@ -572,6 +628,22 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	QObject::connect( toggle,&QPushButton::toggled,drawer,&Collapsible::setOpen ) ;
 
 	m->addWidget( toggle ) ;
+	compactAction( parent,toggle ) ;
+	compactAction( parent,clipBtn ) ;
+	QObject::connect( toggle,&QPushButton::toggled,clipBtn,[ clipBtn ]( bool open ){
+
+		if( open ){
+
+			clipBtn->setChecked( false ) ;
+		}
+	} ) ;
+	QObject::connect( clipBtn,&QPushButton::toggled,toggle,[ toggle ]( bool open ){
+
+		if( open ){
+
+			toggle->setChecked( false ) ;
+		}
+	} ) ;
 
 	auto busy = std::make_shared< bool >( false ) ;
 
@@ -622,7 +694,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 		*busy = true ;
 
 		auto text  = options->text().trimmed() ;
-		auto base  = stripManagedFlags( text ) ;
+		auto base  = managedOptions( text ).base ;
 		auto ytDlp = engine->currentText().contains( QStringLiteral( "yt-dlp" ),Qt::CaseInsensitive ) ;
 
 		for( const auto& it : chips ){
@@ -646,8 +718,11 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 		const bool hasValidClip = currentClipRange( fromNorm,toNorm ) ;
 		const bool hasActive    = hasValidClip || subCheck->isChecked() ;
 
-		clipBtn->setProperty( prop::badge,hasActive ) ;
-		clipBtn->update() ;
+		if( clipBtn->property( prop::badge ).toBool() != hasActive ){
+
+			clipBtn->setProperty( prop::badge,hasActive ) ;
+			clipBtn->update() ;
+		}
 
 		*busy = false ;
 	} ;
@@ -671,10 +746,11 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 		if( options->text() != next ){
 
+			*busy = true ;
 			options->setText( next ) ;
-		}else{
-			sync() ;
+			*busy = false ;
 		}
+		sync() ;
 	} ;
 
 	for( const auto& it : chips ){
@@ -694,15 +770,16 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 				if( options->text() != next ){
 
+					*busy = true ;
 					options->setText( next ) ;
-				}else{
-					sync() ;
+					*busy = false ;
 				}
+				sync() ;
 			}
 		} ) ;
 	}
 
-	auto normalizeField = [ applyModifiers ]( QLineEdit * ed ){
+	auto normalizeField = []( QLineEdit * ed ){
 
 		bool ok = false ;
 		auto norm = normalizeTimeStamp( ed->text(),&ok ) ;
@@ -711,8 +788,6 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 
 			ed->setText( norm ) ;
 		}
-
-		applyModifiers() ;
 	} ;
 
 	QObject::connect( fromEdit,&QLineEdit::editingFinished,clipCard,[ fromEdit,normalizeField ](){ normalizeField( fromEdit ) ; } ) ;
@@ -721,6 +796,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	QObject::connect( toEdit,&QLineEdit::textChanged,clipCard,applyModifiers ) ;
 	QObject::connect( clearClip,&QPushButton::clicked,clipCard,[ fromEdit,toEdit,applyModifiers ](){
 
+		const QSignalBlocker blockStart( fromEdit ),blockEnd( toEdit ) ;
 		fromEdit->clear() ;
 		toEdit->clear() ;
 		applyModifiers() ;
@@ -729,7 +805,24 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 	QObject::connect( subCheck,&QCheckBox::toggled,clipCard,applyModifiers ) ;
 	QObject::connect( autoSubCheck,&QCheckBox::toggled,clipCard,applyModifiers ) ;
 
-	QObject::connect( options,&QLineEdit::textChanged,bar,sync ) ;
+	auto restore = [ options,fromEdit,toEdit,subCheck,autoSubCheck,sync,busy ](){
+
+		if( *busy ){
+
+			return ;
+		}
+
+		const auto flags = managedOptions( options->text() ) ;
+		*busy = true ;
+		fromEdit->setText( flags.from ) ;
+		toEdit->setText( flags.to ) ;
+		subCheck->setChecked( flags.subs ) ;
+		autoSubCheck->setChecked( flags.automatic ) ;
+		autoSubCheck->setEnabled( flags.subs ) ;
+		*busy = false ;
+		sync() ;
+	} ;
+	QObject::connect( options,&QLineEdit::textChanged,bar,restore ) ;
 	QObject::connect( engine,&QComboBox::currentTextChanged,bar,sync ) ;
 
 	new Watch( options,{ QEvent::EnabledChange },sync ) ;
@@ -740,7 +833,7 @@ QWidget * formatBar( QWidget * parent,QLineEdit * options,QComboBox * engine,QPu
 		area->setVisible( !engine->isHidden() ) ;
 	} ) ;
 
-	sync() ;
+	restore() ;
 
 	return area ;
 }
@@ -783,6 +876,7 @@ namespace
 			QWidget( t->viewport() ),m_table( t ),m_iconName( iconName )
 		{
 			this->setAttribute( Qt::WA_TransparentForMouseEvents ) ;
+			this->setObjectName( "modernEmptyState" ) ;
 
 			auto m = new QVBoxLayout( this ) ;
 
@@ -799,7 +893,8 @@ namespace
 			m_text = caption( text,this ) ;
 			m_text->setAlignment( Qt::AlignCenter ) ;
 
-			m_filterTitle = new QLabel( QObject::tr( "No matching files" ),this ) ;
+			m_filterTitle = new QLabel( t->objectName() == "tableWidgetLibrary" ?
+					    QObject::tr( "No matching files" ) : QObject::tr( "No matching downloads" ),this ) ;
 			m_filterTitle->setProperty( "modern","section" ) ;
 			m_filterTitle->setAlignment( Qt::AlignCenter ) ;
 			m_filterTitle->hide() ;
@@ -839,20 +934,9 @@ namespace
 		}
 		void sync()
 		{
-			auto total = m_table->rowCount() ;
-			int shown = 0 ;
-
-			for( int i = 0 ; i < total ; i++ ){
-
-				if( !m_table->isRowHidden( i ) ){
-
-					shown++ ;
-					break ;
-				}
-			}
-
-			auto empty = shown == 0 ;
-			auto filtered = total > 0 && shown == 0 ;
+			const int total = m_table->rowCount() ;
+			const bool empty = total == m_table->verticalHeader()->hiddenSectionCount() ;
+			const bool filtered = total > 0 && empty ;
 
 			if( filtered != m_filtered ){
 
