@@ -828,12 +828,7 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 
 		cmds.append( { "help.shortcuts",QObject::tr( "Keyboard shortcuts" ),helpCat,"F1","info",[ win ](){
 			if( win ){
-				for( auto sc : win->findChildren< QShortcut * >() ){
-					if( sc->key() == QKeySequence( QKeySequence::HelpContents ) ){
-						QMetaObject::invokeMethod( sc,"activated" ) ;
-						break ;
-					}
-				}
+				toggleShortcuts( win ) ;
 			}
 		},{} } ) ;
 
@@ -843,7 +838,7 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 
 	QObject::connect( g_sidebar->commandButton(),&QPushButton::clicked,window,[ win,buildCommands ](){
 
-		if( win && !hasActiveOverlay( win ) ){
+		if( win && ( !hasActiveOverlay( win ) || isCommandPaletteOpen( win ) ) ){
 
 			openCommandPalette( win,buildCommands() ) ;
 		}
@@ -853,7 +848,7 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 	cmdShortcut->setContext( Qt::WindowShortcut ) ;
 	QObject::connect( cmdShortcut,&QShortcut::activated,window,[ win,buildCommands ](){
 
-		if( win && !hasActiveOverlay( win ) ){
+		if( win && ( !hasActiveOverlay( win ) || isCommandPaletteOpen( win ) ) ){
 
 			openCommandPalette( win,buildCommands() ) ;
 		}

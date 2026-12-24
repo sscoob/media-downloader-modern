@@ -106,8 +106,14 @@ public:
 		if( !shortcut.isEmpty() ){
 
 			QFont keyFont = option.font ;
-			keyFont.setPointSizeF( qMax( 8.0,keyFont.pointSizeF() - 1.5 ) ) ;
-			const QFontMetrics kfm( keyFont ) ;
+			if( keyFont.pointSizeF() > 0 ){
+
+				keyFont.setPointSizeF( qMax( 8.0,keyFont.pointSizeF() - 1.5 ) ) ;
+			}else if( keyFont.pixelSize() > 0 ){
+
+				keyFont.setPixelSize( qMax( 10,keyFont.pixelSize() - 2 ) ) ;
+			}
+			const QFontMetrics kfm( keyFont,painter->device() ) ;
 			const int badgeW = kfm.horizontalAdvance( shortcut ) + 16 ;
 			const int badgeH = kfm.height() + 6 ;
 			const int badgeY = rowRect.top() + ( rowRect.height() - badgeH ) / 2 ;
@@ -134,15 +140,21 @@ public:
 
 		QFont titleFont = option.font ;
 		painter->setFont( titleFont ) ;
-		const QFontMetrics tfm( titleFont ) ;
+		const QFontMetrics tfm( titleFont,painter->device() ) ;
 
 		int titleWidth = textRect.width() ;
 
 		if( !category.isEmpty() ){
 
 			QFont catFont = option.font ;
-			catFont.setPointSizeF( qMax( 8.0,catFont.pointSizeF() - 1.0 ) ) ;
-			const QFontMetrics cfm( catFont ) ;
+			if( catFont.pointSizeF() > 0 ){
+
+				catFont.setPointSizeF( qMax( 8.0,catFont.pointSizeF() - 1.0 ) ) ;
+			}else if( catFont.pixelSize() > 0 ){
+
+				catFont.setPixelSize( qMax( 10,catFont.pixelSize() - 1 ) ) ;
+			}
+			const QFontMetrics cfm( catFont,painter->device() ) ;
 			const int maxCatW = qMax( 40,textRect.width() * 35 / 100 ) ;
 			const QString elidedCat = cfm.elidedText( category,Qt::ElideRight,maxCatW ) ;
 			const int catW = cfm.horizontalAdvance( elidedCat ) ;
@@ -351,6 +363,11 @@ public:
 		m_commands = commands ;
 	}
 
+	bool isOpen() const
+	{
+		return m_trigger && !m_trigger->isHidden() ;
+	}
+
 	void toggleOrShow()
 	{
 		if( !m_trigger->isHidden() ){
@@ -505,5 +522,17 @@ void openCommandPalette( QWidget * host,const QList< PaletteCommand >& commands 
 	}
 
 	sheet->toggleOrShow() ;
+}
+
+bool isCommandPaletteOpen( QWidget * host )
+{
+	if( !host ){
+
+		return false ;
+	}
+
+	QWidget * overlayHost = host->window() ? host->window() : host ;
+	auto * sheet = paletteSheets().value( overlayHost,nullptr ) ;
+	return sheet && sheet->isOpen() ;
 }
 }

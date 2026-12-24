@@ -1,3 +1,16 @@
+Media Downloader Modern 7.2.0
+ - Fix activeDownloadCount() missing fresh single downloads before list-only state is set,
+   ensuring the close-confirmation guard always protects active Basic downloads.
+ - Allow Ctrl+K (Command Palette) and Ctrl+H (Recent Downloads) to toggle cleanly closed
+   when already open, while staying blocked behind other active overlays.
+ - Invoke Keyboard shortcuts (F1) directly from the Command Palette instead of scanning
+   platform-dependent HelpContents shortcuts.
+ - Deduplicate repeated downloads of the same URL/file in Recent Downloads so the latest
+   download moves cleanly to the top.
+ - Fix pixel-sized font scaling and HiDPI font metrics in Command Palette and Recent
+   Downloads delegates.
+ - Sync updated Arabic and Brazilian Portuguese translations from upstream.
+
 Media Downloader Modern 7.1.0
  - Batch and Playlist filters follow status changes and keep manually hidden rows hidden.
    Esc in search resets the text and status or file type together.

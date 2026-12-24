@@ -440,7 +440,13 @@ private:
 				auto * subLbl = new QLabel( row ) ;
 				subLbl->setTextFormat( Qt::PlainText ) ;
 				QFont subFont = subLbl->font() ;
-				subFont.setPointSizeF( qMax( 8.0,subFont.pointSizeF() - 1.5 ) ) ;
+				if( subFont.pointSizeF() > 0 ){
+
+					subFont.setPointSizeF( qMax( 8.0,subFont.pointSizeF() - 1.5 ) ) ;
+				}else if( subFont.pixelSize() > 0 ){
+
+					subFont.setPixelSize( qMax( 10,subFont.pixelSize() - 2 ) ) ;
+				}
 				subLbl->setFont( subFont ) ;
 				subLbl->setText( QFontMetrics( subFont ).elidedText( meta,Qt::ElideRight,330 ) ) ;
 				applyMutedColor( subLbl ) ;
@@ -500,6 +506,13 @@ private:
 		filterRows() ;
 	}
 
+public:
+	bool isOpen() const
+	{
+		return m_trigger && !m_trigger->isHidden() ;
+	}
+
+private:
 	QWidget * m_trigger ;
 	QFrame * m_dialog ;
 	QLabel * m_title ;
@@ -567,6 +580,20 @@ void recordDownload( const HistoryEntry& entry )
 		}
 	}
 
+	if( !item.url.isEmpty() || !item.filePath.isEmpty() ){
+
+		for( int i = g_entries.size() - 1 ; i >= 0 ; --i ){
+
+			const bool sameUrl = !item.url.isEmpty() && g_entries[ i ].url == item.url ;
+			const bool sameFile = !item.filePath.isEmpty() && g_entries[ i ].filePath == item.filePath ;
+
+			if( ( sameUrl && sameFile ) || ( sameFile && item.url.isEmpty() ) ){
+
+				g_entries.removeAt( i ) ;
+			}
+		}
+	}
+
 	g_entries.prepend( item ) ;
 
 	while( g_entries.size() > MaxHistoryEntries ){
@@ -613,5 +640,17 @@ void openHistoryDrawer( QWidget * host )
 	}
 
 	sheet->toggleOrShow() ;
+}
+
+bool isHistoryDrawerOpen( QWidget * host )
+{
+	if( !host ){
+
+		return false ;
+	}
+
+	QWidget * overlayHost = host->window() ? host->window() : host ;
+	auto * sheet = historySheets().value( overlayHost,nullptr ) ;
+	return sheet && sheet->isOpen() ;
 }
 }

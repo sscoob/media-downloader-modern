@@ -859,6 +859,31 @@ void reportBasicProgress( bool busy,double percent )
 	}
 }
 
+namespace
+{
+	QPointer< QWidget > g_shortcutSheet ;
+}
+
+void toggleShortcuts( QWidget * host )
+{
+	if( !host || !g_shortcutSheet ){
+
+		return ;
+	}
+
+	QWidget * win = host->window() ? host->window() : host ;
+
+	if( g_shortcutSheet->isHidden() ){
+
+		if( !hasActiveOverlay( win ) ){
+
+			g_shortcutSheet->show() ;
+		}
+	}else{
+		g_shortcutSheet->hide() ;
+	}
+}
+
 void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTableWidget * playlist,
 		    const QList< QLineEdit * >& links,const QList< QAbstractButton * >& adds,
 		    const std::function< void( const QString& ) >& setTrayTooltip )
@@ -872,6 +897,7 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 	auto history = new History( pages ) ;
 
 	auto sheet = ShortcutSheet::build( host ) ;
+	g_shortcutSheet = sheet ;
 
 	auto shortcut = [ window ]( const QKeySequence& key,std::function< void() > f ){
 
@@ -899,18 +925,7 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 		return i ;
 	} ;
 
-	shortcut( QKeySequence( Qt::Key_F1 ),[ window,sheet ](){
-
-		if( sheet->isHidden() ){
-
-			if( !hasActiveOverlay( window ) ){
-
-				sheet->show() ;
-			}
-		}else{
-			sheet->hide() ;
-		}
-	} ) ;
+	shortcut( QKeySequence( Qt::Key_F1 ),[ window ](){ toggleShortcuts( window ) ; } ) ;
 
 	shortcut( QKeySequence( "Ctrl+," ),[ window,pages ](){
 
@@ -941,7 +956,7 @@ void installExtras( QWidget * window,QTabWidget * pages,QTableWidget * batch,QTa
 
 	shortcut( QKeySequence( "Ctrl+H" ),[ window ](){
 
-		if( !hasActiveOverlay( window ) ){
+		if( !hasActiveOverlay( window ) || isHistoryDrawerOpen( window ) ){
 
 			openHistoryDrawer( window ) ;
 		}

@@ -61,6 +61,8 @@ namespace modern
 	void recordDownload( const QString& title,const QString& url,const QString& filePath,
 			     const QString& engine = QString(),qint64 sizeBytes = 0 ) ;
 	void openHistoryDrawer( QWidget * host ) ;
+	bool isHistoryDrawerOpen( QWidget * host ) ;
+	void toggleShortcuts( QWidget * host ) ;
 
 	struct PaletteCommand
 	{
@@ -74,6 +76,7 @@ namespace modern
 	} ;
 
 	void openCommandPalette( QWidget * host,const QList< PaletteCommand >& commands = {} ) ;
+	bool isCommandPaletteOpen( QWidget * host ) ;
 }
 
 #endif

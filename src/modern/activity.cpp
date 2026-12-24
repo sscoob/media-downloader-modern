@@ -126,7 +126,8 @@ int activeDownloadCount()
 
 			for( const QAbstractButton * btn : buttons ){
 
-				if( btn && btn->property( prop::listOnly ).isValid() && isBasicDownloadRunning( btn ) ){
+				if( btn && ( btn->property( prop::listOnly ).isValid() || btn->objectName() == QLatin1String( "pbCancel" ) ) &&
+				    isBasicDownloadRunning( btn ) ){
 
 					basicRunning = true ;
 					++count ;
