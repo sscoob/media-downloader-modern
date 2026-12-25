@@ -57,6 +57,10 @@ namespace modern
 	// Strips scheme and leading "www." for compact UI labels.
 	QString formatShortUrl( const QString& link ) ;
 
+	// Recognizes major media platforms by URL host (e.g. "YouTube", "TikTok", "Twitch").
+	// Returns empty string if the host is not a recognized platform.
+	QString detectSiteName( const QString& link ) ;
+
 	// Normalizes "", "90", "1:30", "01:02:03" -> "" / "00:01:30" / "01:02:03".
 	// Sets *ok = false on invalid input.
 	QString normalizeTimeStamp( const QString& raw,bool * ok = nullptr ) ;

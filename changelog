@@ -1,3 +1,26 @@
+Media Downloader Modern 7.3.0
+ - Tactile visual craft & depth overhaul:
+   * Floating modal elevation shadows around Command Palette, Recent Downloads, Shortcuts, and
+     Settings overlays, plus crisp dark-mode top-edge highlights and hardware-glass primary CTAs.
+   * Living specular shimmer across active determinate progress bars (Download, Batch, and
+     Playlist) that halts cleanly when idle, hidden, or minimized for zero idle CPU.
+   * State-tinted StatusCard on Download (warm orange while running, emerald on completion,
+     crimson on error) with a crisp metric readout pill and non-duplicated status headline.
+   * Tactile Download idle hero with ambient radial medallion and clickable shortcut pills
+     (Ctrl+V Paste link, Ctrl+K Commands, F1 Shortcuts); auto-hides cleanly while downloading.
+   * Instant zero-latency site recognition pill (YouTube, TikTok, Twitch, X, SoundCloud, etc.)
+     and accent-lit link icon inside the URL bar when a supported link is entered.
+   * Editorial About page overhaul: radial-glow hero header with version badge, GitHub / Copy
+     system info / Shortcuts actions, 4-tile environment strip, and clean read-only credits card
+     with the orange QTextBrowser edit-focus border bug fixed.
+   * Library Pro visual upgrade: crisp 34x34 rounded icon tiles and uppercase format micro-badges
+     (MP4, MP3, M4A, MKV, etc.) alongside file size and date metadata.
+   * Sidebar active indicator glow, expanded Ctrl+K keycap hint on Commands, centered glass
+     DropBanner card, Command Palette live match counter + footer key-hint bar, state accent edge
+     bars on Batch/Playlist cards, and refined floating Toast pills with leading accent dots.
+   * Full 17-language localization for all new v7.3.0 UI strings (241 keys validated).
+
+
 Media Downloader Modern 7.2.0
  - Fix activeDownloadCount() missing fresh single downloads before list-only state is set,
    ensuring the close-confirmation guard always protects active Basic downloads.

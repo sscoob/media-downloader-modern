@@ -6,23 +6,30 @@
 #include "theme.h"
 #include "widgets.h"
 #include "motion.h"
+#include "extras.h"
+#include "version.h"
 
 #include "ui_mainwindow.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QIntValidator>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
 #include <QPointer>
+#include <QRadialGradient>
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QStorageInfo>
+#include <QSysInfo>
 #include <QTabBar>
 #include <QUrl>
 
@@ -689,14 +696,168 @@ void modern::buildAboutPage(Ui::MainWindow &u)
 
 void modern::buildAboutPage(Ui::MainWindow &u, const ShellActions &)
 {
+    class AboutLogo : public QWidget
+    {
+    public:
+        explicit AboutLogo(QWidget *parent) : QWidget(parent)
+        {
+            setFixedSize(76, 76);
+            onThemeChanged(this, [this]() { update(); });
+        }
+    protected:
+        void paintEvent(QPaintEvent *) override
+        {
+            const auto &t = tokens();
+            const QPointF c = QRectF(rect()).center();
+
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+
+            QRadialGradient aura(c, 38.0);
+            QColor glow = t.accent;
+            glow.setAlpha(t.dark ? 54 : 36);
+            aura.setColorAt(0.0, glow);
+            glow.setAlpha(0);
+            aura.setColorAt(1.0, glow);
+            p.setPen(Qt::NoPen);
+            p.setBrush(aura);
+            p.drawEllipse(rect());
+
+            const QPixmap pm = QIcon(QStringLiteral(":/media-downloader.png")).pixmap(48, 48);
+            p.drawPixmap(QPointF(c.x() - 24.0, c.y() - 24.0), pm);
+        }
+    };
+
     auto *box = pageLayout(u.tabAbout);
-    auto *frame = card(u.tabAbout);
-    auto *line = new QHBoxLayout;
-    line->addStretch(1);
-    line->addWidget(frame, 8);
-    line->addStretch(1);
-    box->addLayout(line, 1);
-    auto *content = new QVBoxLayout(frame);
+
+    auto *center = new QHBoxLayout;
+    center->addStretch(1);
+
+    auto *colWidget = new QWidget(u.tabAbout);
+    colWidget->setMaximumWidth(740);
+    auto *col = new QVBoxLayout(colWidget);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    // Editorial Hero Card
+    auto *heroCard = card(colWidget);
+    auto *heroLay = new QVBoxLayout(heroCard);
+    heroLay->setContentsMargins(28, 26, 28, 24);
+    heroLay->setSpacing(10);
+
+    auto *logoRow = new QHBoxLayout;
+    logoRow->addStretch(1);
+    logoRow->addWidget(new AboutLogo(heroCard));
+    logoRow->addStretch(1);
+    heroLay->addLayout(logoRow);
+
+    QString appVersion = QStringLiteral(VERSION);
+    appVersion.remove(QStringLiteral(".git_tag"));
+
+    auto *titleRow = new QHBoxLayout;
+    titleRow->setSpacing(10);
+    titleRow->addStretch(1);
+    auto *title = heading(QStringLiteral("Media Downloader Modern"), heroCard);
+    title->setWordWrap(false);
+    auto *verPill = new QLabel(QStringLiteral("v") + appVersion, heroCard);
+    verPill->setProperty("modern", "accentPill");
+    verPill->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    titleRow->addWidget(title);
+    titleRow->addWidget(verPill, 0, Qt::AlignVCenter);
+    titleRow->addStretch(1);
+    heroLay->addLayout(titleRow);
+
+    auto *sub = caption(QObject::tr("A clean, fast desktop frontend for yt-dlp and friends"), heroCard);
+    sub->setAlignment(Qt::AlignCenter);
+    heroLay->addWidget(sub);
+
+    heroLay->addSpacing(6);
+
+    auto *actionsRow = new QHBoxLayout;
+    actionsRow->setSpacing(8);
+    actionsRow->addStretch(1);
+
+    auto *ghBtn = new QPushButton(QStringLiteral("GitHub"), heroCard);
+    setRole(ghBtn, Role::Secondary, QStringLiteral("external-link"));
+    QObject::connect(ghBtn, &QPushButton::clicked, heroCard, []() {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/sscoob/media-downloader-modern")));
+    });
+
+    auto *copyInfoBtn = new QPushButton(QObject::tr("Copy system info"), heroCard);
+    setRole(copyInfoBtn, Role::Secondary, QStringLiteral("copy"));
+    QObject::connect(copyInfoBtn, &QPushButton::clicked, heroCard, [appVersion]() {
+        const QString info = QStringLiteral(
+            "Media Downloader Modern %1\nQt %2\nOS: %3 (%4)\nTheme: %5")
+            .arg(appVersion,
+                 QString::fromLatin1(qVersion()),
+                 QSysInfo::prettyProductName(),
+                 QSysInfo::currentCpuArchitecture(),
+                 tokens().dark ? QStringLiteral("Dark") : QStringLiteral("Light"));
+        QApplication::clipboard()->setText(info);
+        toast(QObject::tr("System info copied"));
+    });
+
+    auto *shortcutsBtn = new QPushButton(QObject::tr("Shortcuts"), heroCard);
+    setRole(shortcutsBtn, Role::Ghost, QStringLiteral("command"));
+    QPointer<QWidget> tabAboutPtr(u.tabAbout);
+    QObject::connect(shortcutsBtn, &QPushButton::clicked, heroCard, [tabAboutPtr]() {
+        if (tabAboutPtr)
+            toggleShortcuts(tabAboutPtr->window());
+    });
+
+    actionsRow->addWidget(ghBtn);
+    actionsRow->addWidget(copyInfoBtn);
+    actionsRow->addWidget(shortcutsBtn);
+    actionsRow->addStretch(1);
+    heroLay->addLayout(actionsRow);
+
+    col->addWidget(heroCard);
+
+    // Compact 4-tile environment diagnostics strip
+    auto *specRow = new QHBoxLayout;
+    specRow->setSpacing(10);
+
+    auto addSpec = [colWidget, specRow](const QString &k, const QString &v, const QString &tip = QString()) {
+        auto *tile = card(colWidget);
+        auto *tl = new QVBoxLayout(tile);
+        tl->setContentsMargins(16, 12, 16, 12);
+        tl->setSpacing(2);
+        auto *kl = caption(k, tile);
+        kl->setWordWrap(false);
+        auto *vl = new QLabel(v, tile);
+        vl->setProperty("modern", "section");
+        vl->setWordWrap(false);
+        vl->setTextFormat(Qt::PlainText);
+        if (!tip.isEmpty())
+            vl->setToolTip(tip);
+        tl->addWidget(kl);
+        tl->addWidget(vl);
+        specRow->addWidget(tile, 1);
+    };
+
+    const QString fullOs = QSysInfo::prettyProductName();
+    const QString shortOs = fullOs.section(QLatin1Char(' '), 0, 1);
+    addSpec(QObject::tr("Version"), appVersion);
+    addSpec(QStringLiteral("Qt"), QString::fromLatin1(qVersion()));
+    addSpec(QObject::tr("Platform"), shortOs.isEmpty() ? fullOs : shortOs, fullOs);
+    addSpec(QObject::tr("License"), QStringLiteral("GPLv2+"));
+    col->addLayout(specRow);
+
+    // Credits & license card (no ugly edit focus border on QTextBrowser)
+    auto *creditsCard = card(colWidget);
+    auto *creditsLay = new QVBoxLayout(creditsCard);
+    creditsLay->setContentsMargins(20, 16, 20, 16);
+    creditsLay->setSpacing(8);
+    auto *creditsTitle = new QLabel(QObject::tr("Credits & license"), creditsCard);
+    creditsTitle->setProperty("modern", "section");
+    creditsLay->addWidget(creditsTitle);
     u.textBrowser->setFrameShape(QFrame::NoFrame);
-    content->addWidget(u.textBrowser);
+    u.textBrowser->setFocusPolicy(Qt::NoFocus);
+    creditsLay->addWidget(u.textBrowser, 1);
+    col->addWidget(creditsCard, 1);
+
+    center->addWidget(colWidget, 10);
+    center->addStretch(1);
+    box->addLayout(center, 1);
 }

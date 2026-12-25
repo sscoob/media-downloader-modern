@@ -505,7 +505,9 @@ namespace
 
 			}else if( kind == "danger" ){
 
-				text = t.danger ;
+				background = blend( blend( t.field,blend( t.field,t.danger,t.dark ? 0.16 : 0.10 ),hover ),t.border,press ) ;
+				border     = blend( t.border,t.danger,0.45 * hover ) ;
+				text       = t.danger ;
 
 			}else if( kind == "ghost" || kind == "icon" ){
 
@@ -548,8 +550,34 @@ namespace
 			auto radius = chip ? box.height() / 2 : 10.0 ;
 
 			p.setPen( QPen( border,1 ) ) ;
-			p.setBrush( background ) ;
+
+			if( kind == "primary" && on > 0.05 ){
+
+				QLinearGradient g( box.topLeft(),box.bottomLeft() ) ;
+				g.setColorAt( 0.0,blend( background,Qt::white,0.10 * on ) ) ;
+				g.setColorAt( 0.55,background ) ;
+				g.setColorAt( 1.0,blend( background,Qt::black,0.08 * on ) ) ;
+				p.setBrush( g ) ;
+			}else{
+				p.setBrush( background ) ;
+			}
+
 			p.drawRoundedRect( box,radius,radius ) ;
+
+			// Subtle inner top specular catch for tactile hardware depth
+			if( kind == "primary" && on > 0.2 ){
+
+				QColor catchColor( 255,255,255,qRound( 54 * on ) ) ;
+				p.setPen( QPen( catchColor,1 ) ) ;
+				p.setBrush( Qt::NoBrush ) ;
+				p.drawRoundedRect( box.adjusted( 1.0,1.0,-1.0,-1.0 ),qMax( 0.0,radius - 1.0 ),qMax( 0.0,radius - 1.0 ) ) ;
+			}else if( t.dark && ( kind.isEmpty() || kind == "secondary" || kind == "danger" ) && on > 0.2 ){
+
+				QColor sheen( 255,255,255,qRound( ( 14 + 10 * hover ) * on ) ) ;
+				p.setPen( QPen( sheen,1 ) ) ;
+				p.drawLine( QPointF( box.left() + radius * 0.7,box.top() + 1.0 ),
+					    QPointF( box.right() - radius * 0.7,box.top() + 1.0 ) ) ;
+			}
 
 			if( m_focus->value() > 0 ){
 
@@ -633,19 +661,25 @@ namespace
 			const auto count      = m_button.property( prop::badgeCount ).toInt() ;
 			const auto showPill   = nav && badgeOn && m_button.width() > 100 && count > 1 ;
 
+			const auto shortcutHint = nav ? m_button.property( "shortcutHint" ).toString() : QString() ;
+			const bool showShortcut = nav && !badgeOn && !shortcutHint.isEmpty() && m_button.width() > 140 ;
+
 			auto pillFont = font ;
 			pillFont.setPointSizeF( qMax( 8.0,font.pointSizeF() - 1.5 ) ) ;
 			pillFont.setWeight( QFont::DemiBold ) ;
 			QFontMetricsF pillMetrics( pillFont ) ;
 			const auto countText = showPill ? QString::number( count ) : QString() ;
 			const auto pillW     = showPill ? qMax( 20.0,pillMetrics.size( Qt::TextSingleLine,countText ).width() + 12.0 ) : 0.0 ;
+			const auto keyW      = showShortcut ? ( pillMetrics.size( Qt::TextSingleLine,shortcutHint ).width() + 12.0 ) : 0.0 ;
 			const qreal pillH    = 18.0 ;
 
 			auto hasIcon = !image.isNull() ;
 			auto text    = m_button.text().trimmed() ;
 			auto space   = hasIcon && !text.isEmpty() ? ( nav ? 12.0 : 8.0 ) : 0.0 ;
 			auto taken   = ( hasIcon ? size : 0 ) + space ;
-			auto reserve = ( nav && badgeOn && m_button.width() > 100 ) ? ( showPill ? pillW + 8.0 : 14.0 ) : 0.0 ;
+			auto reserve = ( nav && badgeOn && m_button.width() > 100 )
+					       ? ( showPill ? pillW + 8.0 : 14.0 )
+					       : ( showShortcut ? keyW + 8.0 : 0.0 ) ;
 			auto avail   = qMax( 0.0,( nav ? r.width() - reserve : r.width() + 1.0 ) - taken ) ;
 
 			if( metrics.size( Qt::TextHideMnemonic,text ).width() > avail ){
@@ -685,6 +719,27 @@ namespace
 				p.setFont( font ) ;
 				p.setPen( c ) ;
 				p.drawText( place,flags,text ) ;
+			}
+
+			if( showShortcut ){
+
+				const qreal keyAlpha = qBound( 0.0,( m_button.width() - 140 ) / 60.0,1.0 ) ;
+				const qreal kx = rtl ? r.left() : r.right() - keyW ;
+				const QRectF keyRect( kx,r.center().y() - pillH / 2.0,keyW,pillH ) ;
+
+				auto bg = t.field ;
+				bg.setAlphaF( keyAlpha ) ;
+				auto bd = t.border ;
+				bd.setAlphaF( keyAlpha ) ;
+				auto fg = t.muted ;
+				fg.setAlphaF( keyAlpha ) ;
+
+				p.setPen( QPen( bd,1.0 ) ) ;
+				p.setBrush( bg ) ;
+				p.drawRoundedRect( keyRect.adjusted( 0.5,0.5,-0.5,-0.5 ),5.0,5.0 ) ;
+				p.setFont( pillFont ) ;
+				p.setPen( fg ) ;
+				p.drawText( keyRect,Qt::AlignCenter,shortcutHint ) ;
 			}
 
 			if( badgeOn && badgeAlpha > 0 ){
@@ -1429,8 +1484,36 @@ void paintProgress( QPainter& p,const QRectF& r,qreal percent,qreal sweep,bool l
 
 			done.setWidth( qMax( r.height(),r.width() * percent / 100 ) ) ;
 
-			p.setBrush( t.accent ) ;
-			p.drawRoundedRect( mirrored( done ),radius,radius ) ;
+			auto filled = mirrored( done ) ;
+
+			QLinearGradient fillGrad( ltr ? filled.topLeft() : filled.topRight(),
+						  ltr ? filled.topRight() : filled.topLeft() ) ;
+			fillGrad.setColorAt( 0.0,t.accent ) ;
+			fillGrad.setColorAt( 1.0,blend( t.accent,Qt::white,0.16 ) ) ;
+
+			p.setBrush( fillGrad ) ;
+			p.drawRoundedRect( filled,radius,radius ) ;
+
+			// Living specular shimmer glides smoothly across active determinate bars
+			if( percent < 100 && motionEnabled() && filled.width() > 24.0 ){
+
+				QPainterPath fillClip ;
+				fillClip.addRoundedRect( filled,radius,radius ) ;
+				p.save() ;
+				p.setClipPath( fillClip,Qt::IntersectClip ) ;
+
+				const qreal sheenW = qBound( 36.0,filled.width() * 0.35,96.0 ) ;
+				QRectF sheen( filled.left() - sheenW + ( filled.width() + sheenW ) * sweep,
+					      filled.top(),sheenW,filled.height() ) ;
+				sheen = mirrored( sheen ) ;
+
+				QLinearGradient sg( sheen.topLeft(),sheen.topRight() ) ;
+				sg.setColorAt( 0.0,QColor( 255,255,255,0 ) ) ;
+				sg.setColorAt( 0.5,QColor( 255,255,255,95 ) ) ;
+				sg.setColorAt( 1.0,QColor( 255,255,255,0 ) ) ;
+				p.fillRect( sheen,sg ) ;
+				p.restore() ;
+			}
 		}
 	}else{
 		auto width = qMax( 60.0,r.width() * 0.3 ) ;
@@ -1505,7 +1588,8 @@ void Progress::setValue( double percent )
 void Progress::updateSweep()
 {
 	auto win = this->window() ;
-	auto run = m_busy && this->isVisible() && motionEnabled() && ( !win || !win->isMinimized() ) ;
+	const bool activeDeterminate = !m_busy && m_value->target() > 0 && m_value->target() < 100 ;
+	auto run = ( m_busy || activeDeterminate ) && this->isVisible() && motionEnabled() && ( !win || !win->isMinimized() ) ;
 
 	if( run && !m_timer->isActive() ){
 

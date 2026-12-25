@@ -146,6 +146,7 @@ namespace
 			m_cmdBtn->setCursor( Qt::PointingHandCursor ) ;
 			m_cmdBtn->setIconSize( { 20,20 } ) ;
 			m_cmdBtn->setProperty( "iconName","command" ) ;
+			m_cmdBtn->setProperty( "shortcutHint",QStringLiteral( "Ctrl+K" ) ) ;
 			m_cmdBtn->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Fixed ) ;
 			m_cmdBtn->setFocusPolicy( Qt::TabFocus ) ;
 			layout->addWidget( m_cmdBtn ) ;
@@ -279,14 +280,25 @@ namespace
 			QPainter p( this ) ;
 
 			p.setRenderHint( QPainter::Antialiasing ) ;
-			p.setPen( Qt::NoPen ) ;
+
+			QColor pillBorder = t.border ;
+			pillBorder.setAlpha( t.dark ? 150 : 120 ) ;
+			p.setPen( QPen( pillBorder,1.0 ) ) ;
 			p.setBrush( t.hover ) ;
-			p.drawRoundedRect( r,10,10 ) ;
+			p.drawRoundedRect( r.adjusted( 0.5,0.5,-0.5,-0.5 ),10,10 ) ;
 
 			auto rtl = this->layoutDirection() == Qt::RightToLeft ;
+			const QRectF marker( rtl ? r.right() - 3 : r.left(),r.center().y() - 9,3,18 ) ;
+
+			// Soft warm glow aura around the sliding accent indicator
+			QColor glow = t.accent ;
+			glow.setAlpha( t.dark ? 70 : 50 ) ;
+			p.setPen( Qt::NoPen ) ;
+			p.setBrush( glow ) ;
+			p.drawRoundedRect( marker.adjusted( -2.0,-2.0,2.0,2.0 ),3.5,3.5 ) ;
 
 			p.setBrush( t.accent ) ;
-			p.drawRoundedRect( QRectF( rtl ? r.right() - 3 : r.left(),r.center().y() - 9,3,18 ),1.5,1.5 ) ;
+			p.drawRoundedRect( marker,1.5,1.5 ) ;
 		}
 	private:
 		static QString shortLabel( int i )
@@ -387,25 +399,46 @@ namespace
 			QPainter p( this ) ;
 
 			p.setRenderHint( QPainter::Antialiasing ) ;
+			p.setRenderHint( QPainter::SmoothPixmapTransform ) ;
 
 			auto shade = t.window ;
-			shade.setAlpha( 190 ) ;
+			shade.setAlpha( t.dark ? 210 : 195 ) ;
 			p.fillRect( this->rect(),shade ) ;
 
 			auto r = QRectF( this->rect() ).adjusted( 24,24,-24,-24 ) ;
 			QPen pen( t.accent,2,Qt::DashLine ) ;
 			p.setPen( pen ) ;
 			auto fill = t.accent ;
-			fill.setAlpha( 20 ) ;
+			fill.setAlpha( t.dark ? 18 : 14 ) ;
 			p.setBrush( fill ) ;
 			p.drawRoundedRect( r,18,18 ) ;
 
+			// Centered tactile drop card with circular icon medallion
+			const qreal cardW = qMin< qreal >( 380.0,qMax< qreal >( 240.0,r.width() - 48.0 ) ) ;
+			const qreal cardH = 148.0 ;
+			const QRectF card( r.center().x() - cardW / 2.0,r.center().y() - cardH / 2.0,cardW,cardH ) ;
+
+			p.setPen( QPen( t.border,1.0 ) ) ;
+			p.setBrush( t.surface ) ;
+			p.drawRoundedRect( card,16,16 ) ;
+
+			const QRectF medallion( card.center().x() - 26.0,card.top() + 24.0,52.0,52.0 ) ;
+			QColor medBg = t.accent ;
+			medBg.setAlpha( t.dark ? 36 : 26 ) ;
+			p.setPen( QPen( t.accent,1.0 ) ) ;
+			p.setBrush( medBg ) ;
+			p.drawEllipse( medallion ) ;
+
+			const QPixmap pm = pixmap( QStringLiteral( "download" ),t.accent,24 ) ;
+			p.drawPixmap( QPointF( medallion.center().x() - 12.0,medallion.center().y() - 12.0 ),pm ) ;
+
 			auto f = this->font() ;
-			f.setPointSizeF( f.pointSizeF() + 3 ) ;
+			f.setPointSizeF( f.pointSizeF() + 2.5 ) ;
 			f.setWeight( QFont::DemiBold ) ;
 			p.setFont( f ) ;
 			p.setPen( t.text ) ;
-			p.drawText( r,Qt::AlignCenter,m_text ) ;
+			p.drawText( QRectF( card.left() + 16.0,medallion.bottom() + 14.0,card.width() - 32.0,32.0 ),
+				    Qt::AlignCenter | Qt::TextSingleLine,m_text ) ;
 		}
 	private:
 		QWidget * m_host ;

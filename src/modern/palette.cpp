@@ -298,6 +298,11 @@ public:
 		m_search->setAccessibleName( m_search->placeholderText() ) ;
 		searchRow->addWidget( m_search,1 ) ;
 
+		m_count = new QLabel( m_dialog ) ;
+		m_count->setProperty( "modern","pill" ) ;
+		m_count->setSizePolicy( QSizePolicy::Maximum,QSizePolicy::Fixed ) ;
+		searchRow->addWidget( m_count ) ;
+
 		m_close = new QPushButton( m_dialog ) ;
 		setRole( m_close,Role::Icon,QStringLiteral( "x" ) ) ;
 		m_close->setToolTip( QObject::tr( "Close" ) ) ;
@@ -327,6 +332,35 @@ public:
 		m_empty->hide() ;
 		root->addWidget( m_empty ) ;
 
+		auto * divider = new QFrame( m_dialog ) ;
+		divider->setFrameShape( QFrame::HLine ) ;
+		divider->setFixedHeight( 1 ) ;
+		divider->setProperty( "modern","line" ) ;
+		root->addWidget( divider ) ;
+
+		auto * footer = new QHBoxLayout() ;
+		footer->setContentsMargins( 4,2,4,0 ) ;
+		footer->setSpacing( 14 ) ;
+
+		auto addHint = [ this,footer ]( const QString& keyText,const QString& labelText ){
+
+			auto * keyLbl = new QLabel( keyText,m_dialog ) ;
+			keyLbl->setProperty( "modern","pill" ) ;
+			auto * txtLbl = caption( labelText,m_dialog ) ;
+			auto * pair = new QHBoxLayout() ;
+			pair->setSpacing( 6 ) ;
+			pair->addWidget( keyLbl ) ;
+			pair->addWidget( txtLbl ) ;
+			footer->addLayout( pair ) ;
+			return txtLbl ;
+		} ;
+
+		m_hintNav = addHint( QStringLiteral( "↑↓" ),QObject::tr( "Navigate" ) ) ;
+		m_hintRun = addHint( QStringLiteral( "Enter" ),QObject::tr( "Run" ) ) ;
+		m_hintClose = addHint( QStringLiteral( "Esc" ),QObject::tr( "Close" ) ) ;
+		footer->addStretch( 1 ) ;
+		root->addLayout( footer ) ;
+
 		closeOnEscape( m_dialog,m_close ) ;
 
 		QObject::connect( m_search,&QLineEdit::textChanged,this,[ this ](){
@@ -349,6 +383,9 @@ public:
 			m_search->setPlaceholderText( QObject::tr( "Type a command or page..." ) ) ;
 			m_close->setToolTip( QObject::tr( "Close" ) ) ;
 			m_empty->setText( QObject::tr( "No matching commands" ) ) ;
+			if( m_hintNav ){ m_hintNav->setText( QObject::tr( "Navigate" ) ) ; }
+			if( m_hintRun ){ m_hintRun->setText( QObject::tr( "Run" ) ) ; }
+			if( m_hintClose ){ m_hintClose->setText( QObject::tr( "Close" ) ) ; }
 		} ) ;
 
 		onThemeChanged( m_dialog,[ this ](){
@@ -438,6 +475,11 @@ private:
 			item->setData( IconDataRole,cmd.iconName ) ;
 		}
 
+		if( m_count ){
+
+			m_count->setText( QString::number( m_filtered.size() ) ) ;
+		}
+
 		if( m_filtered.isEmpty() ){
 
 			m_table->hide() ;
@@ -475,9 +517,13 @@ private:
 	QFrame * m_dialog ;
 	QLabel * m_searchIcon ;
 	QLineEdit * m_search ;
+	QLabel * m_count = nullptr ;
 	QPushButton * m_close ;
 	QTableWidget * m_table ;
 	QLabel * m_empty ;
+	QLabel * m_hintNav = nullptr ;
+	QLabel * m_hintRun = nullptr ;
+	QLabel * m_hintClose = nullptr ;
 	QList< PaletteCommand > m_commands ;
 	QList< PaletteCommand > m_filtered ;
 } ;

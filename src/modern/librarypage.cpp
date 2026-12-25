@@ -53,8 +53,8 @@ public:
 
         if (selected || hovered) {
             const QRectF bgRect = QRectF(option.rect).adjusted(2, 2, -2, -2);
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(selected ? modern::blend(t.surface, t.accent, 0.14) : t.hover);
+            painter->setPen(selected ? QPen(modern::blend(t.border, t.accent, 0.45), 1.0) : Qt::NoPen);
+            painter->setBrush(selected ? modern::blend(t.surface, t.accent, 0.12) : t.hover);
             painter->drawRoundedRect(bgRect, 10, 10);
         }
 
@@ -77,8 +77,16 @@ public:
             iconColor = t.text;
         }
 
-        const int iconSize = 20;
+        const int tileSize = 34;
+        const int iconSize = 17;
         const QPixmap pm = modern::pixmap(iconName, iconColor, iconSize);
+
+        QString extTag;
+        if (!isFolder && option.rect.width() >= 440) {
+            const QString suffix = QFileInfo(name).suffix().toUpper();
+            if (!suffix.isEmpty() && suffix.size() <= 5)
+                extTag = suffix;
+        }
 
         QString meta = isFolder ? QObject::tr("Folder") : modern::formatByteSize(sizeBytes);
         if (option.rect.width() >= 520 && modifiedSecs > 0)
@@ -92,34 +100,65 @@ public:
         if (metaFont.pointSizeF() > 0)
             metaFont.setPointSizeF(qMax(8.0, metaFont.pointSizeF() - 1.0));
 
-        const QFontMetrics fm(font);
-        const QFontMetrics metaFm(metaFont);
+        QFont tagFont = font;
+        if (tagFont.pointSizeF() > 0)
+            tagFont.setPointSizeF(qMax(7.5, tagFont.pointSizeF() - 2.0));
+        tagFont.setWeight(QFont::DemiBold);
+
+        const QFontMetrics fm(font, painter->device());
+        const QFontMetrics metaFm(metaFont, painter->device());
+        const QFontMetrics tagFm(tagFont, painter->device());
         const int metaW = meta.isEmpty() ? 0 : metaFm.horizontalAdvance(meta);
+        const int tagW = extTag.isEmpty() ? 0 : (tagFm.horizontalAdvance(extTag) + 12);
+        const int tagGap = (tagW > 0 && metaW > 0) ? 8 : 0;
+        const int rightSpan = metaW + tagW + tagGap;
 
         const bool rtl = (option.direction == Qt::RightToLeft);
-        const QRect content = option.rect.adjusted(12, 0, -12, 0);
-        const int iconY = content.top() + (content.height() - iconSize) / 2;
+        const QRect content = option.rect.adjusted(10, 0, -12, 0);
+        const int tileY = content.top() + (content.height() - tileSize) / 2;
 
-        QRect iconRect;
+        QRect tileRect;
         QRect textRect;
         QRect metaRect;
+        QRect tagRect;
 
         if (!rtl) {
-            iconRect = QRect(content.left(), iconY, iconSize, iconSize);
-            const int textLeft = iconRect.right() + 1 + 12;
+            tileRect = QRect(content.left(), tileY, tileSize, tileSize);
+            const int textLeft = tileRect.right() + 1 + 12;
             const int metaRight = content.right();
-            const int textRight = metaW > 0 ? (metaRight - metaW - 12) : metaRight;
+            const int textRight = rightSpan > 0 ? (metaRight - rightSpan - 12) : metaRight;
             textRect = QRect(textLeft, content.top(), qMax(0, textRight - textLeft + 1), content.height());
             metaRect = QRect(metaRight - metaW + 1, content.top(), metaW, content.height());
+            const int tagH = tagFm.height() + 5;
+            const int tagY = content.top() + (content.height() - tagH) / 2;
+            tagRect = QRect(metaRect.left() - tagGap - tagW, tagY, tagW, tagH);
         } else {
-            iconRect = QRect(content.right() - iconSize + 1, iconY, iconSize, iconSize);
-            const int textRight = iconRect.left() - 1 - 12;
+            tileRect = QRect(content.right() - tileSize + 1, tileY, tileSize, tileSize);
+            const int textRight = tileRect.left() - 1 - 12;
             const int metaLeft = content.left();
-            const int textLeft = metaW > 0 ? (metaLeft + metaW + 12) : metaLeft;
+            const int textLeft = rightSpan > 0 ? (metaLeft + rightSpan + 12) : metaLeft;
             textRect = QRect(textLeft, content.top(), qMax(0, textRight - textLeft + 1), content.height());
             metaRect = QRect(metaLeft, content.top(), metaW, content.height());
+            const int tagH = tagFm.height() + 5;
+            const int tagY = content.top() + (content.height() - tagH) / 2;
+            tagRect = QRect(metaRect.right() + 1 + tagGap, tagY, tagW, tagH);
         }
 
+        // Crisp rounded icon tile backdrop
+        const QColor tileFill = (mediaKind == 3)
+            ? modern::blend(t.field, t.accent, t.dark ? 0.14 : 0.10)
+            : t.field;
+        const QColor tileBorder = (mediaKind == 3)
+            ? modern::blend(t.border, t.accent, 0.35)
+            : t.border;
+        painter->setPen(QPen(tileBorder, 1.0));
+        painter->setBrush(tileFill);
+        painter->drawRoundedRect(QRectF(tileRect).adjusted(0.5, 0.5, -0.5, -0.5), 9.0, 9.0);
+
+        const QRect iconRect(tileRect.left() + (tileSize - iconSize) / 2,
+                             tileRect.top() + (tileSize - iconSize) / 2,
+                             iconSize, iconSize);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
         painter->drawPixmap(iconRect, pm);
 
         if (textRect.width() > 0) {
@@ -129,6 +168,15 @@ public:
             painter->drawText(textRect,
                               (rtl ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter | Qt::TextSingleLine,
                               elided);
+        }
+
+        if (tagW > 0 && tagRect.width() > 0) {
+            painter->setPen(QPen(t.border, 1.0));
+            painter->setBrush(t.field);
+            painter->drawRoundedRect(QRectF(tagRect).adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+            painter->setPen(t.muted);
+            painter->setFont(tagFont);
+            painter->drawText(tagRect, Qt::AlignCenter | Qt::TextSingleLine, extTag);
         }
 
         if (metaW > 0 && metaRect.width() > 0) {

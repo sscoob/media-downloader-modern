@@ -332,7 +332,7 @@ namespace
 		}
 		bool moving( const RowMotion& m ) const
 		{
-			return  ( m.running && motionEnabled() && ( m.percentTarget <= 0 || qAbs( m.percent - m.percentTarget ) > 0.05 ) ) ||
+			return  ( m.running && motionEnabled() && m.percentTarget < 100.0 ) ||
 				m.appear < 1 ||
 				m.pop < 1 ||
 				qAbs( m.percent - m.percentTarget ) > 0.05 ||
@@ -634,9 +634,45 @@ namespace
 				p->translate( 0,( 1 - v ) * 14 ) ;
 			}
 
-			p->setPen( QPen( selected ? t.accent : blend( t.border,t.muted,0.4 * hover ),1 ) ) ;
-			p->setBrush( blend( selected ? t.field : t.surface,t.field,hover ) ) ;
+			const RowState cardState = rowStateFromString( index.sibling( index.row(),1 ).data( StateRole ).toString() ) ;
+			QColor cardBorder = selected ? t.accent : blend( t.border,t.muted,0.45 * hover ) ;
+			QColor cardBg = blend( selected ? t.field : t.surface,t.field,hover ) ;
+
+			if( cardState == RowState::Running ){
+
+				cardBg = blend( cardBg,t.accent,t.dark ? 0.045 : 0.03 ) ;
+				if( !selected ){
+
+					cardBorder = blend( cardBorder,t.accent,0.30 + 0.15 * hover ) ;
+				}
+			}else if( cardState == RowState::Failed && !selected ){
+
+				cardBorder = blend( cardBorder,t.danger,0.35 + 0.15 * hover ) ;
+			}
+
+			p->setPen( QPen( cardBorder,1 ) ) ;
+			p->setBrush( cardBg ) ;
 			p->drawRoundedRect( card,12,12 ) ;
+
+			if( t.dark ){
+
+				p->setPen( QPen( QColor( 255,255,255,selected ? 20 : ( hover > 0.1 ? 16 : 10 ) ),1 ) ) ;
+				p->drawLine( QPointF( card.left() + 12,card.top() + 1.0 ),
+					     QPointF( card.right() - 12,card.top() + 1.0 ) ) ;
+			}
+
+			// Sleek vertical state accent bar on the leading edge of active/finished/failed cards
+			if( first && ( cardState == RowState::Running || cardState == RowState::Succeeded || cardState == RowState::Failed ) ){
+
+				const QColor stripe = cardState == RowState::Running ? t.accent
+						    : cardState == RowState::Succeeded ? t.success
+						    : t.danger ;
+				const bool ltrCard = o.direction == Qt::LeftToRight ;
+				const qreal sx = ltrCard ? ( card.left() + 4.5 ) : ( card.right() - 7.5 ) ;
+				p->setPen( Qt::NoPen ) ;
+				p->setBrush( stripe ) ;
+				p->drawRoundedRect( QRectF( sx,card.top() + 12.0,3.0,qMax< qreal >( 12.0,card.height() - 24.0 ) ),1.5,1.5 ) ;
+			}
 
 			if( !first ){
 

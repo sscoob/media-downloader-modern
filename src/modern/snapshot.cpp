@@ -113,7 +113,7 @@ void startSnapshots( QWidget * window )
 	add( [ = ](){ shot( "01-download-empty" ) ; } ) ;
 	add( [ = ](){ QApplication::clipboard()->setText( "https://www.youtube.com/watch?v=aqz-KE-bpKQ" ) ; } ) ;
 	add( [ = ](){ shot( "02-download-clipboard-chip" ) ; } ) ;
-	add( [ = ](){ url->setText( "https://example.com/video" ) ; } ) ;
+	add( [ = ](){ url->setText( "https://www.youtube.com/watch?v=aqz-KE-bpKQ" ) ; } ) ;
 	add( [ = ](){ shot( "03-download-filled" ) ; } ) ;
 	add( [ = ](){
 
@@ -171,13 +171,18 @@ void startSnapshots( QWidget * window )
 		auto f = qobject_cast< QLineEdit * >( QApplication::focusWidget() ) ;
 		check( "Ctrl+F ignored outside Library",!( f && f->parentWidget() == find( "tabLibrary" ) ) ) ;
 
-		// Verify expanded playlist link detection, timestamp parsing, and byte size formatting
+		// Verify expanded playlist link detection, site detection, timestamp parsing, and byte size formatting
 		url->setText( "<https://www.youtube.com/playlist?list=PL123456>" ) ;
 		check( "Wrapped URL is unwrapped automatically",url->text() == "https://www.youtube.com/playlist?list=PL123456" ) ;
 		check( "Playlist URL is detected",isPlaylistLink( url->text() ) ) ;
 		check( "Watch URL with list param is playlist",isPlaylistLink( QStringLiteral( "https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL123456" ) ) ) ;
 		check( "SoundCloud sets URL is playlist",isPlaylistLink( QStringLiteral( "https://soundcloud.com/artist/sets/album" ) ) ) ;
 		check( "Single video URL is not playlist",!isPlaylistLink( "https://www.youtube.com/watch?v=aqz-KE-bpKQ" ) ) ;
+		check( "detectSiteName YouTube",detectSiteName( QStringLiteral( "https://youtu.be/aqz-KE-bpKQ" ) ) == QStringLiteral( "YouTube" ) ) ;
+		check( "detectSiteName TikTok",detectSiteName( QStringLiteral( "https://www.tiktok.com/@user/video/123" ) ) == QStringLiteral( "TikTok" ) ) ;
+		check( "detectSiteName X",detectSiteName( QStringLiteral( "https://x.com/user/status/123" ) ) == QStringLiteral( "X" ) ) ;
+		check( "detectSiteName unknown host is empty",detectSiteName( QStringLiteral( "https://example.com/video" ) ).isEmpty() ) ;
+		check( "About browser disables edit focus border",find( "textBrowser" ) && find( "textBrowser" )->focusPolicy() == Qt::NoFocus ) ;
 		check( "normalizeTimeStamp 90 -> 00:01:30",normalizeTimeStamp( QStringLiteral( "90" ) ) == QStringLiteral( "00:01:30" ) ) ;
 		check( "normalizeTimeStamp 1:05 -> 00:01:05",normalizeTimeStamp( QStringLiteral( "1:05" ) ) == QStringLiteral( "00:01:05" ) ) ;
 		check( "parseTimeStampSeconds 00:01:30 -> 90",parseTimeStampSeconds( QStringLiteral( "00:01:30" ) ) == 90 ) ;
@@ -306,7 +311,7 @@ void startSnapshots( QWidget * window )
 			table->setItem( 0,1,new QTableWidgetItem( QStringLiteral( "demo-video.mp4" ) ) ) ;
 			table->insertRow( 1 ) ;
 			table->setItem( 1,0,new QTableWidgetItem( QString() ) ) ;
-			table->setItem( 1,1,new QTableWidgetItem( QStringLiteral( "demo-song.mp3" ) ) ) ;
+			table->setItem( 1,1,new QTableWidgetItem( QStringLiteral( "__mdm_snapshot_song__.mp3" ) ) ) ;
 			table->item( 0,1 )->setData( MediaKindRole,1 ) ;
 			table->item( 1,1 )->setData( MediaKindRole,2 ) ;
 		}
@@ -327,7 +332,7 @@ void startSnapshots( QWidget * window )
 
 				group->button( 2 )->setChecked( true ) ;
 			}
-			e->setText( "song" ) ;
+			e->setText( "__mdm_snapshot_song__" ) ;
 		}
 	} ) ;
 	add( [ = ](){
@@ -341,7 +346,7 @@ void startSnapshots( QWidget * window )
 			shown += table->isRowHidden( i ) ? 0 : 1 ;
 		}
 
-		check( "Library search hides other rows",shown == 1 && table->rowCount() == 2 ) ;
+		check( "Library search hides other rows",shown == 1 && table->rowCount() >= 2 ) ;
 		shot( "12c-library-search" ) ;
 
 		auto f = QApplication::focusWidget() ;

@@ -6,6 +6,7 @@
 #include "theme.h"
 #include "widgets.h"
 #include "motion.h"
+#include "extras.h"
 
 #include "ui_mainwindow.h"
 
@@ -15,6 +16,7 @@
 #include <QFileInfo>
 #include <QPainter>
 #include <QPointer>
+#include <QRadialGradient>
 #include <QStorageInfo>
 #include <QUrl>
 
@@ -34,7 +36,7 @@ namespace
 	class StatusCard : public QFrame
 	{
 	public:
-		StatusCard( QWidget * parent,Ui::MainWindow& ui,QWidget * hero,const ShellActions& actions ) :
+		StatusCard( QWidget * parent,Ui::MainWindow& ui,QWidget * hero,QWidget * filler,const ShellActions& actions ) :
 			QFrame( parent ),
 			m_log( *ui.plainTextEditLogger ),
 			m_cancel( *ui.pbCancel ),
@@ -42,6 +44,7 @@ namespace
 			m_download( *ui.pbDownload ),
 			m_table( *ui.bdTableWidgetList ),
 			m_hero( hero ),
+			m_filler( filler ),
 			m_openFolder( actions.openFolder ),
 			m_lastFilePath( actions.basicLastFilePath )
 		{
@@ -68,7 +71,8 @@ namespace
 			m_text->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Preferred ) ;
 
 			m_percent = new QLabel( this ) ;
-			m_percent->setProperty( "modern","section" ) ;
+			m_percent->setProperty( "modern","pill" ) ;
+			m_percent->setSizePolicy( QSizePolicy::Maximum,QSizePolicy::Fixed ) ;
 
 			auto details = new QPushButton( QObject::tr( "Details" ),this ) ;
 
@@ -189,19 +193,46 @@ namespace
 		void paintEvent( QPaintEvent * ) override
 		{
 			const auto& t = tokens() ;
+			const qreal bv = m_busy->value() ;
 
-			auto surface = t.surface ;
-			auto border  = t.border ;
+			QColor surface = t.surface ;
+			QColor border  = t.border ;
 
-			surface.setAlphaF( m_busy->value() ) ;
-			border.setAlphaF( 0.5 + 0.5 * m_busy->value() ) ;
+			if( m_started ){
+
+				if( m_state == CardState::Running ){
+
+					surface = blend( t.surface,t.accent,t.dark ? 0.06 : 0.04 ) ;
+					border  = blend( t.border,t.accent,t.dark ? 0.42 : 0.36 ) ;
+				}else if( m_state == CardState::Succeeded ){
+
+					surface = blend( t.surface,t.success,t.dark ? 0.07 : 0.05 ) ;
+					border  = blend( t.border,t.success,t.dark ? 0.45 : 0.38 ) ;
+				}else if( m_state == CardState::Failed ){
+
+					surface = blend( t.surface,t.danger,t.dark ? 0.07 : 0.05 ) ;
+					border  = blend( t.border,t.danger,t.dark ? 0.48 : 0.40 ) ;
+				}
+			}
+
+			surface.setAlphaF( bv ) ;
+			border.setAlphaF( 0.5 + 0.5 * bv ) ;
+
+			const QRectF r = QRectF( this->rect() ).adjusted( 0.5,0.5,-0.5,-0.5 ) ;
 
 			QPainter p( this ) ;
 
 			p.setRenderHint( QPainter::Antialiasing ) ;
 			p.setPen( border ) ;
 			p.setBrush( surface ) ;
-			p.drawRoundedRect( QRectF( this->rect() ).adjusted( 0.5,0.5,-0.5,-0.5 ),14,14 ) ;
+			p.drawRoundedRect( r,14,14 ) ;
+
+			if( t.dark && bv > 0.2 ){
+
+				p.setPen( QPen( QColor( 255,255,255,qRound( 18 * bv ) ),1.0 ) ) ;
+				p.drawLine( QPointF( r.left() + 14.0,r.top() + 1.0 ),
+					    QPointF( r.right() - 14.0,r.top() + 1.0 ) ) ;
+			}
 		}
 	private:
 		void updateIcon()
@@ -246,12 +277,19 @@ namespace
 
 			m_log.setVisible( m_showLog && has && !showTable ) ;
 
-			m_hero->setVisible( !( m_showLog && has ) && !showTable ) ;
+			const bool showHero = !( m_showLog && has ) && !showTable && !busy ;
+			m_hero->setVisible( showHero ) ;
+			if( m_filler ){
+
+				m_filler->setVisible( !showHero && !m_log.isVisible() && !showTable ) ;
+			}
 
 			if( busy ){
 
 				m_started = true ;
 			}
+
+			auto running = busy && s.percent >= 0 ;
 
 			if( busy && s.text.isEmpty() ){
 
@@ -267,9 +305,14 @@ namespace
 
 					m_full = m_full.mid( end + 2 ).trimmed() ;
 				}
-			}
 
-			auto running = busy && s.percent >= 0 ;
+				// Avoid repeating raw "% of ... at ... ETA ..." on both sides when the metric pill is visible
+				if( running && !s.metric.isEmpty() && m_full.contains( QLatin1Char( '%' ) ) &&
+				    ( m_full.contains( QLatin1String( " of " ) ) || m_full.contains( QLatin1String( "ETA" ) ) ) ){
+
+					m_full = QObject::tr( "Downloading..." ) ;
+				}
+			}
 
 			m_bar->setVisible( busy ) ;
 			m_percent->setVisible( running ) ;
@@ -342,6 +385,7 @@ namespace
 		QPushButton& m_download ;
 		QTableWidget& m_table ;
 		QWidget * m_hero ;
+		QWidget * m_filler = nullptr ;
 		QLabel * m_icon ;
 		QLabel * m_text ;
 		QLabel * m_percent ;
@@ -535,39 +579,125 @@ void buildDownloadPage( Ui::MainWindow& ui,const ShellActions& actions )
 
 	ui.plainTextEditLogger->setFont( mono ) ;
 
+	class HeroMedallion : public QWidget
+	{
+	public:
+		explicit HeroMedallion( QWidget * parent ) : QWidget( parent )
+		{
+			this->setFixedSize( 128,128 ) ;
+			onThemeChanged( this,[ this ](){ this->update() ; } ) ;
+		}
+	protected:
+		void paintEvent( QPaintEvent * ) override
+		{
+			const auto& t = tokens() ;
+			const QRectF bounds( this->rect() ) ;
+			const QPointF c = bounds.center() ;
+
+			QPainter p( this ) ;
+			p.setRenderHint( QPainter::Antialiasing ) ;
+			p.setRenderHint( QPainter::SmoothPixmapTransform ) ;
+
+			// Subtle warm ambient radial aura behind the center emblem
+			QRadialGradient aura( c,62.0 ) ;
+			QColor glow = t.accent ;
+			glow.setAlpha( t.dark ? 34 : 24 ) ;
+			aura.setColorAt( 0.0,glow ) ;
+			glow.setAlpha( 0 ) ;
+			aura.setColorAt( 1.0,glow ) ;
+			p.setPen( Qt::NoPen ) ;
+			p.setBrush( aura ) ;
+			p.drawEllipse( bounds ) ;
+
+			// Outer subtle orbital ring
+			QColor ring = t.border ;
+			ring.setAlpha( t.dark ? 110 : 140 ) ;
+			p.setPen( QPen( ring,1.0 ) ) ;
+			p.setBrush( Qt::NoBrush ) ;
+			p.drawEllipse( c,44.0,44.0 ) ;
+
+			// Recessed elevated medallion disk
+			p.setPen( QPen( blend( t.border,t.accent,0.22 ),1.0 ) ) ;
+			p.setBrush( t.surface ) ;
+			p.drawEllipse( c,34.0,34.0 ) ;
+
+			const QPixmap pm = pixmap( QStringLiteral( "download" ),blend( t.muted,t.accent,0.55 ),28 ) ;
+			p.drawPixmap( QPointF( c.x() - 14.0,c.y() - 14.0 ),pm ) ;
+		}
+	} ;
+
 	auto hero = new QWidget( page ) ;
 	auto h    = new QVBoxLayout( hero ) ;
+	h->setSpacing( 0 ) ;
 
-	auto art = new QLabel( hero ) ;
+	auto artWrap = new QHBoxLayout() ;
+	artWrap->addStretch() ;
+	artWrap->addWidget( new HeroMedallion( hero ) ) ;
+	artWrap->addStretch() ;
 
-	art->setPixmap( pixmap( "download",tokens().border,84 ) ) ;
-	art->setAlignment( Qt::AlignCenter ) ;
+	auto steps = caption( QObject::tr( "Paste a link, pick a format, press Download" ),hero ) ;
+	steps->setAlignment( Qt::AlignCenter ) ;
 
-	QPointer< QLabel > artPtr( art ) ;
+	auto pills = new QHBoxLayout() ;
+	pills->setSpacing( 8 ) ;
+	pills->addStretch() ;
 
-	onThemeChanged( art,[ artPtr ](){
+	auto makeQuickPill = [ hero ]( const QString& keyText,const QString& labelText,std::function< void() > fn ){
 
-		if( artPtr ){
+		auto btn = new QPushButton( keyText + QStringLiteral( "  " ) + labelText,hero ) ;
+		btn->setProperty( "modern","chip" ) ;
+		btn->setCursor( Qt::PointingHandCursor ) ;
+		btn->setSizePolicy( QSizePolicy::Maximum,QSizePolicy::Fixed ) ;
+		QObject::connect( btn,&QPushButton::clicked,hero,std::move( fn ) ) ;
+		return btn ;
+	} ;
 
-			artPtr->setPixmap( pixmap( "download",tokens().border,84 ) ) ;
+	QPointer< QPushButton > pasteBtnPtr( ui.pbPasteClipboard ) ;
+	QPointer< QWidget > heroPagePtr( page ) ;
+
+	auto pastePill = makeQuickPill( QStringLiteral( "Ctrl+V" ),QObject::tr( "Paste link" ),[ pasteBtnPtr,urlEditPtr ](){
+
+		if( pasteBtnPtr && pasteBtnPtr->isEnabled() ){
+
+			pasteBtnPtr->click() ;
+		}else if( urlEditPtr && urlEditPtr->isEnabled() ){
+
+			const QString link = parseWebLink( QApplication::clipboard()->text() ) ;
+			if( !link.isEmpty() ){
+
+				urlEditPtr->setText( link ) ;
+				urlEditPtr->setFocus() ;
+			}
 		}
 	} ) ;
 
-	auto steps = caption( QObject::tr( "Paste a link, pick a format, press Download" ),hero ) ;
+	auto cmdPill = makeQuickPill( QStringLiteral( "Ctrl+K" ),QObject::tr( "Commands" ),[ heroPagePtr ](){
 
-	steps->setAlignment( Qt::AlignCenter ) ;
+		if( heroPagePtr ){
+
+			openCommandPalette( heroPagePtr->window() ) ;
+		}
+	} ) ;
+
+	auto helpPill = makeQuickPill( QStringLiteral( "F1" ),QObject::tr( "Shortcuts" ),[ heroPagePtr ](){
+
+		if( heroPagePtr ){
+
+			toggleShortcuts( heroPagePtr->window() ) ;
+		}
+	} ) ;
+
+	pills->addWidget( pastePill ) ;
+	pills->addWidget( cmdPill ) ;
+	pills->addWidget( helpPill ) ;
+	pills->addStretch() ;
 
 	h->addStretch() ;
-	h->addWidget( art ) ;
-	h->addSpacing( 12 ) ;
+	h->addLayout( artWrap ) ;
+	h->addSpacing( 8 ) ;
 	h->addWidget( steps ) ;
-
-	auto tip = caption( QObject::tr( "Press F1 to see the keyboard shortcuts" ),hero ) ;
-
-	tip->setAlignment( Qt::AlignCenter ) ;
-
-	h->addSpacing( 2 ) ;
-	h->addWidget( tip ) ;
+	h->addSpacing( 14 ) ;
+	h->addLayout( pills ) ;
 	h->addStretch() ;
 
 	styleTable( ui.bdTableWidgetList,44 ) ;
@@ -625,16 +755,20 @@ void buildDownloadPage( Ui::MainWindow& ui,const ShellActions& actions )
 
 	headerRow->addWidget( recentBtn ) ;
 
+	auto filler = new QWidget( page ) ;
+	filler->hide() ;
+
 	m->addLayout( headerRow ) ;
 	m->addSpacing( 4 ) ;
 	m->addWidget( field ) ;
 	m->addWidget( batchRow ) ;
 	m->addWidget( formats ) ;
 	m->addWidget( diskWarn ) ;
-	m->addWidget( new StatusCard( page,ui,hero,actions ) ) ;
+	m->addWidget( new StatusCard( page,ui,hero,filler,actions ) ) ;
 	m->addWidget( listBar ) ;
 	m->addWidget( ui.bdTableWidgetList,1 ) ;
 	m->addWidget( ui.plainTextEditLogger,1 ) ;
 	m->addWidget( hero,1 ) ;
+	m->addWidget( filler,1 ) ;
 }
 }

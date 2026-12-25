@@ -640,4 +640,137 @@ QString formatShortDate( qint64 epochSecs )
 
 	return date.toString( QStringLiteral( "yyyy-MM-dd" ) ) ;
 }
+
+QString detectSiteName( const QString& link )
+{
+	const QUrl u = QUrl::fromUserInput( link.trimmed() ) ;
+
+	if( !u.isValid() ){
+
+		return {} ;
+	}
+
+	QString host = u.host().toLower() ;
+
+	if( host.isEmpty() ){
+
+		return {} ;
+	}
+
+	if( host.startsWith( QLatin1String( "www." ) ) ){
+
+		host.remove( 0,4 ) ;
+	}else if( host.startsWith( QLatin1String( "m." ) ) ){
+
+		host.remove( 0,2 ) ;
+	}else if( host.startsWith( QLatin1String( "music." ) ) ){
+
+		host.remove( 0,6 ) ;
+	}
+
+	auto matches = [ &host ]( const char * domain ){
+
+		const QLatin1String d( domain ) ;
+		return host == d || host.endsWith( QLatin1Char( '.' ) + QString( d ) ) ;
+	} ;
+
+	if( matches( "youtube.com" ) || matches( "youtu.be" ) || matches( "youtube-nocookie.com" ) ){
+
+		return QStringLiteral( "YouTube" ) ;
+	}
+	if( matches( "tiktok.com" ) || matches( "vm.tiktok.com" ) ){
+
+		return QStringLiteral( "TikTok" ) ;
+	}
+	if( matches( "twitch.tv" ) ){
+
+		return QStringLiteral( "Twitch" ) ;
+	}
+	if( matches( "instagram.com" ) || matches( "instagr.am" ) ){
+
+		return QStringLiteral( "Instagram" ) ;
+	}
+	if( matches( "x.com" ) || matches( "twitter.com" ) || matches( "fxtwitter.com" ) || matches( "vxtwitter.com" ) ){
+
+		return QStringLiteral( "X" ) ;
+	}
+	if( matches( "soundcloud.com" ) || matches( "snd.sc" ) ){
+
+		return QStringLiteral( "SoundCloud" ) ;
+	}
+	if( matches( "vimeo.com" ) ){
+
+		return QStringLiteral( "Vimeo" ) ;
+	}
+	if( matches( "reddit.com" ) || matches( "redd.it" ) ){
+
+		return QStringLiteral( "Reddit" ) ;
+	}
+	if( matches( "bilibili.com" ) || matches( "b23.tv" ) ){
+
+		return QStringLiteral( "Bilibili" ) ;
+	}
+	if( matches( "facebook.com" ) || matches( "fb.watch" ) ){
+
+		return QStringLiteral( "Facebook" ) ;
+	}
+	if( matches( "dailymotion.com" ) || matches( "dai.ly" ) ){
+
+		return QStringLiteral( "Dailymotion" ) ;
+	}
+	if( matches( "bandcamp.com" ) ){
+
+		return QStringLiteral( "Bandcamp" ) ;
+	}
+	if( matches( "spotify.com" ) ){
+
+		return QStringLiteral( "Spotify" ) ;
+	}
+	if( matches( "rumble.com" ) ){
+
+		return QStringLiteral( "Rumble" ) ;
+	}
+	if( matches( "kick.com" ) ){
+
+		return QStringLiteral( "Kick" ) ;
+	}
+	if( matches( "pinterest.com" ) || matches( "pin.it" ) ){
+
+		return QStringLiteral( "Pinterest" ) ;
+	}
+	if( matches( "nicovideo.jp" ) || matches( "nico.ms" ) ){
+
+		return QStringLiteral( "Niconico" ) ;
+	}
+	if( matches( "odysee.com" ) ){
+
+		return QStringLiteral( "Odysee" ) ;
+	}
+	if( matches( "loom.com" ) ){
+
+		return QStringLiteral( "Loom" ) ;
+	}
+	if( matches( "streamable.com" ) ){
+
+		return QStringLiteral( "Streamable" ) ;
+	}
+	if( matches( "mixcloud.com" ) ){
+
+		return QStringLiteral( "Mixcloud" ) ;
+	}
+	if( matches( "patreon.com" ) ){
+
+		return QStringLiteral( "Patreon" ) ;
+	}
+	if( matches( "nebula.tv" ) ){
+
+		return QStringLiteral( "Nebula" ) ;
+	}
+	if( matches( "ted.com" ) ){
+
+		return QStringLiteral( "TED" ) ;
+	}
+
+	return {} ;
+}
 }

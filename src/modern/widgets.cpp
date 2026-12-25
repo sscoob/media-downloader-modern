@@ -125,18 +125,39 @@ namespace
 		{
 			const auto& t = tokens() ;
 
-			auto border = blend( blend( t.border,t.muted,0.45 * m_hover->value() ),t.accent,m_focus->value() ) ;
+			const qreal fv = m_focus->value() ;
+			auto border = blend( blend( t.border,t.muted,0.45 * m_hover->value() ),t.accent,fv ) ;
 
 			QPainter p( this ) ;
 
 			p.setRenderHint( QPainter::Antialiasing ) ;
 
-			auto width = 1 + 0.5 * m_focus->value() ;
-			auto half  = width / 2 ;
+			const QRectF bounds( this->rect() ) ;
+
+			// Soft warm ambient halo when the hero URL bar is focused
+			if( fv > 0.01 ){
+
+				QColor outer = t.accent ;
+				outer.setAlphaF( ( t.dark ? 0.14 : 0.10 ) * fv ) ;
+				p.setPen( QPen( outer,3.0 ) ) ;
+				p.setBrush( Qt::NoBrush ) ;
+				p.drawRoundedRect( bounds.adjusted( 1.5,1.5,-1.5,-1.5 ),14.5,14.5 ) ;
+			}
+
+			auto width = 1.0 + 0.5 * fv ;
+			auto half  = width / 2.0 ;
+			const QRectF cardRect = bounds.adjusted( half,half,-half,-half ) ;
 
 			p.setPen( QPen( border,width ) ) ;
 			p.setBrush( t.field ) ;
-			p.drawRoundedRect( QRectF( this->rect() ).adjusted( half,half,-half,-half ),14,14 ) ;
+			p.drawRoundedRect( cardRect,14,14 ) ;
+
+			if( t.dark ){
+
+				p.setPen( QPen( QColor( 255,255,255,fv > 0.1 ? 22 : 12 ),1.0 ) ) ;
+				p.drawLine( QPointF( cardRect.left() + 14,cardRect.top() + 1.0 ),
+					    QPointF( cardRect.right() - 14,cardRect.top() + 1.0 ) ) ;
+			}
 		}
 		bool event( QEvent * e ) override
 		{
@@ -176,10 +197,24 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 	m->setSpacing( 4 ) ;
 
 	auto link = new QLabel( field ) ;
+	auto siteBadge = new QLabel( field ) ;
+	siteBadge->setProperty( "modern","accentPill" ) ;
+	siteBadge->setSizePolicy( QSizePolicy::Maximum,QSizePolicy::Fixed ) ;
+	siteBadge->hide() ;
 
-	auto updateIcons = [ link ](){
+	QPointer< QLabel > linkPtr( link ) ;
+	QPointer< QLabel > siteBadgePtr( siteBadge ) ;
+	QPointer< QLineEdit > urlIconPtr( url ) ;
 
-		link->setPixmap( pixmap( "link",tokens().muted,18 ) ) ;
+	auto updateIcons = [ linkPtr,urlIconPtr ](){
+
+		if( !linkPtr ){
+
+			return ;
+		}
+
+		const bool hasLink = urlIconPtr && !parseWebLink( urlIconPtr->text() ).isEmpty() ;
+		linkPtr->setPixmap( pixmap( "link",hasLink ? tokens().accent : tokens().muted,18 ) ) ;
 	} ;
 
 	updateIcons() ;
@@ -189,6 +224,7 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 	url->setAccessibleName( placeholder ) ;
 
 	m->addWidget( link ) ;
+	m->addWidget( siteBadge ) ;
 	m->addWidget( url,1 ) ;
 
 	// Shows the link that is on the clipboard, one click puts it in the box
@@ -271,12 +307,14 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 		trailingPtrs.append( it ) ;
 	}
 
-	auto syncSuggest = [ suggestPtr,playlistChipPtr,urlPtr,fieldPtr,trailingPtrs,used ](){
+	auto syncSuggest = [ suggestPtr,playlistChipPtr,siteBadgePtr,urlPtr,fieldPtr,trailingPtrs,used,updateIcons ](){
 
 		if( !suggestPtr || !urlPtr || !fieldPtr ){
 
 			return ;
 		}
+
+		updateIcons() ;
 
 		int visibleTrailing = 0 ;
 
@@ -291,6 +329,19 @@ QFrame * urlField( QWidget * parent,QLineEdit * url,const QString& placeholder,c
 		const int extraWidth = visibleTrailing > 1 ? 140 : 0 ;
 
 		auto current = parseWebLink( urlPtr->text() ) ;
+
+		if( siteBadgePtr ){
+
+			const QString site = !current.isEmpty() ? detectSiteName( current ) : QString() ;
+			const bool showSite = !site.isEmpty() && fieldPtr->width() > ( 500 + extraWidth ) ;
+
+			if( showSite && siteBadgePtr->text() != site ){
+
+				siteBadgePtr->setText( site ) ;
+			}
+
+			siteBadgePtr->setVisible( showSite ) ;
+		}
 
 		if( playlistChipPtr ){
 

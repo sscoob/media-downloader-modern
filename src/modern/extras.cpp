@@ -111,7 +111,7 @@ namespace
 
 			this->setFont( f ) ;
 
-			m_preferredWidth = QFontMetrics( f ).horizontalAdvance( text ) + ( hasAction ? m_actionBtn->sizeHint().width() + 56 : 40 ) ;
+			m_preferredWidth = QFontMetrics( f ).horizontalAdvance( text ) + ( hasAction ? m_actionBtn->sizeHint().width() + 62 : 52 ) ;
 
 			this->place() ;
 			this->show() ;
@@ -133,19 +133,32 @@ namespace
 			p.setRenderHint( QPainter::Antialiasing ) ;
 			p.setOpacity( v ) ;
 			p.translate( 0,( 1 - v ) * 8 ) ;
-			p.setPen( Qt::NoPen ) ;
+
+			const QRectF pill = QRectF( this->rect() ).adjusted( 1.5,1.5,-1.5,-1.5 ) ;
+			const qreal r = pill.height() / 2.0 ;
+
+			// Subtle crisp border + high-contrast pill
+			QColor ring = t.dark ? QColor( 255,255,255,48 ) : QColor( 0,0,0,36 ) ;
+			p.setPen( QPen( ring,1.0 ) ) ;
 			p.setBrush( t.text ) ;
-			p.drawRoundedRect( QRectF( this->rect() ).adjusted( 0.5,0.5,-0.5,-0.5 ),19,19 ) ;
+			p.drawRoundedRect( pill,r,r ) ;
+
+			// Tactile orange confirmation dot
+			p.setPen( Qt::NoPen ) ;
+			p.setBrush( t.accent ) ;
+			p.drawEllipse( QPointF( pill.left() + 15.0,pill.center().y() ),3.5,3.5 ) ;
+
 			p.setPen( t.window ) ;
 
 			if( m_actionBtn->isVisible() ){
 
-				auto r = this->rect().adjusted( 16,0,-( m_actionBtn->width() + 18 ),0 ) ;
-				auto text = this->fontMetrics().elidedText( m_text,Qt::ElideRight,qMax( 20,r.width() ) ) ;
-				p.drawText( r,Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,text ) ;
+				auto tr = this->rect().adjusted( 26,0,-( m_actionBtn->width() + 18 ),0 ) ;
+				auto text = this->fontMetrics().elidedText( m_text,Qt::ElideRight,qMax( 20,tr.width() ) ) ;
+				p.drawText( tr,Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,text ) ;
 			}else{
-				auto text = this->fontMetrics().elidedText( m_text,Qt::ElideRight,this->width() - 32 ) ;
-				p.drawText( this->rect(),Qt::AlignCenter | Qt::TextSingleLine,text ) ;
+				auto tr = this->rect().adjusted( 26,0,-16,0 ) ;
+				auto text = this->fontMetrics().elidedText( m_text,Qt::ElideRight,qMax( 20,tr.width() ) ) ;
+				p.drawText( tr,Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,text ) ;
 			}
 		}
 	private:

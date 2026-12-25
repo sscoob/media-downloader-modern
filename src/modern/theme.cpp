@@ -236,6 +236,8 @@ QLabel[modern="section"] { font-size: 15px; font-weight: 600; }
 QLabel[modern="caption"] { color: @muted; }
 QLabel[modern="error"] { color: @danger; }
 QLabel[modern="key"] { background: @field; border: 1px solid @border; border-bottom-width: 2px; border-radius: 7px; padding: 3px 10px; font-weight: 600; }
+QLabel[modern="pill"] { background: @field; border: 1px solid @border; border-radius: 10px; padding: 2px 9px; color: @muted; font-size: 11px; font-weight: 600; }
+QLabel[modern="accentPill"] { background: @accentSoft; border: 1px solid @accentBorder; border-radius: 11px; padding: 3px 10px; color: @accent; font-size: 11px; font-weight: 600; }
 
 QLineEdit, QComboBox, QPlainTextEdit, QTextEdit {
 	background: @field; color: @text; border: 1px solid @border; border-radius: 10px;
@@ -248,6 +250,7 @@ QLineEdit[modern="bare"] { background: transparent; border: 0; padding: 0 4px; f
 QPlainTextEdit, QTextEdit { padding: 10px; }
 QPlainTextEdit[modern="log"] { background: @surface; border: 1px solid @border; border-radius: 14px; color: @muted; }
 QTextBrowser { background: transparent; border: 0; }
+QTextBrowser:focus { border: 0; }
 
 QComboBox { padding: 0 12px; min-height: 36px; }
 QComboBox::drop-down { border: 0; width: 30px; }
@@ -301,9 +304,14 @@ QMenu::item:selected { background: @hover; }
 QMenu::item:disabled { color: @muted; }
 QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 )" ;
+		const QColor accentSoft   = mix( t.surface,t.accent,t.dark ? 0.14 : 0.10 ) ;
+		const QColor accentBorder = mix( t.border,t.accent,t.dark ? 0.45 : 0.40 ) ;
+
 		struct { const char * name ; QColor color ; } const all[] = {
 			// longer names first: "@accent" is a prefix of "@accentHover"
+			{ "@accentBorder",accentBorder },
 			{ "@accentHover",t.accentHover },
+			{ "@accentSoft",accentSoft },
 			{ "@accentText",t.accentText },
 			{ "@accent",t.accent },
 			{ "@window",t.window },
@@ -649,7 +657,34 @@ QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
 	protected:
 		void paintEvent( QPaintEvent * ) override
 		{
-			QPainter( this ).fillRect( this->rect(),QColor( 0,0,0,qRound( 150 * m_shade->value() ) ) ) ;
+			const qreal v = m_shade->value() ;
+			const auto& t = tokens() ;
+
+			QPainter p( this ) ;
+			p.setRenderHint( QPainter::Antialiasing ) ;
+			p.fillRect( this->rect(),QColor( 0,0,0,qRound( ( t.dark ? 168 : 115 ) * v ) ) ) ;
+
+			if( m_dialog && m_dialog->isVisible() && v > 0.01 ){
+
+				const QRectF dr( m_dialog->geometry() ) ;
+				p.setPen( Qt::NoPen ) ;
+
+				// Soft layered elevation shadow so floating overlays lift off the canvas
+				struct ShadowRing { qreal spread ; qreal yOff ; int alpha ; } const rings[] = {
+					{ 20.0,10.0,t.dark ? 34 : 18 },
+					{ 12.0,6.0,t.dark ? 48 : 26 },
+					{ 5.0,2.0,t.dark ? 64 : 34 },
+				} ;
+
+				for( const auto& ring : rings ){
+
+					QColor c( 0,0,0,qRound( ring.alpha * v ) ) ;
+					p.setBrush( c ) ;
+					p.drawRoundedRect( dr.adjusted( -ring.spread,-ring.spread * 0.4 + ring.yOff,
+									ring.spread,ring.spread + ring.yOff ),
+							   16.0 + ring.spread * 0.35,16.0 + ring.spread * 0.35 ) ;
+				}
+			}
 		}
 		void mousePressEvent( QMouseEvent * e ) override
 		{
