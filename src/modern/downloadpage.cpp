@@ -692,12 +692,180 @@ void buildDownloadPage( Ui::MainWindow& ui,const ShellActions& actions )
 	pills->addWidget( helpPill ) ;
 	pills->addStretch() ;
 
+	// Inline recent downloads strip (shown only on idle hero when history is non-empty)
+	auto recentWrap = new QWidget( hero ) ;
+	recentWrap->setMaximumWidth( 620 ) ;
+	auto rwLay = new QVBoxLayout( recentWrap ) ;
+	rwLay->setContentsMargins( 0,0,0,0 ) ;
+	rwLay->setSpacing( 6 ) ;
+
+	auto rwHead = new QHBoxLayout() ;
+	rwHead->setContentsMargins( 4,0,0,0 ) ;
+	auto rwTitle = caption( QObject::tr( "Recent downloads" ),recentWrap ) ;
+	auto rwAll = new QPushButton( QObject::tr( "View all" ),recentWrap ) ;
+	setRole( rwAll,Role::Ghost,"chevron-right" ) ;
+	rwAll->setMinimumHeight( 26 ) ;
+	QObject::connect( rwAll,&QPushButton::clicked,recentWrap,[ heroPagePtr ](){
+
+		if( heroPagePtr ){
+
+			openHistoryDrawer( heroPagePtr->window() ) ;
+		}
+	} ) ;
+	rwHead->addWidget( rwTitle ) ;
+	rwHead->addStretch( 1 ) ;
+	rwHead->addWidget( rwAll ) ;
+	rwLay->addLayout( rwHead ) ;
+
+	auto rwList = new QVBoxLayout() ;
+	rwList->setContentsMargins( 0,0,0,0 ) ;
+	rwList->setSpacing( 6 ) ;
+	rwLay->addLayout( rwList ) ;
+
+	auto recentRowWrap = new QHBoxLayout() ;
+	recentRowWrap->addStretch( 1 ) ;
+	recentRowWrap->addWidget( recentWrap,1 ) ;
+	recentRowWrap->addStretch( 1 ) ;
+
+	QPointer< QWidget > recentWrapPtr( recentWrap ) ;
+	QPointer< QLabel > rwTitlePtr( rwTitle ) ;
+	QPointer< QPushButton > rwAllPtr( rwAll ) ;
+
+	auto rebuildRecent = [ recentWrapPtr,rwList,rwTitlePtr,rwAllPtr,urlEditPtr ](){
+
+		if( !recentWrapPtr ){
+
+			return ;
+		}
+
+		if( rwTitlePtr ){ rwTitlePtr->setText( QObject::tr( "Recent downloads" ) ) ; }
+		if( rwAllPtr ){ rwAllPtr->setText( QObject::tr( "View all" ) ) ; }
+
+		while( auto * item = rwList->takeAt( 0 ) ){
+
+			if( auto * w = item->widget() ){
+
+				w->deleteLater() ;
+			}
+			delete item ;
+		}
+
+		const auto entries = recentDownloads( 3 ) ;
+
+		if( entries.isEmpty() ){
+
+			recentWrapPtr->hide() ;
+			return ;
+		}
+
+		for( const auto& e : entries ){
+
+			auto rowCard = card( recentWrapPtr ) ;
+			auto rl = new QHBoxLayout( rowCard ) ;
+			rl->setContentsMargins( 12,8,8,8 ) ;
+			rl->setSpacing( 10 ) ;
+
+			const bool fileExists = !e.filePath.isEmpty() && QFileInfo::exists( e.filePath ) ;
+			const QString suffix = QFileInfo( e.filePath ).suffix().toLower() ;
+			const bool isAudio = ( suffix == QLatin1String( "mp3" ) || suffix == QLatin1String( "m4a" ) ||
+					       suffix == QLatin1String( "opus" ) || suffix == QLatin1String( "flac" ) ||
+					       suffix == QLatin1String( "wav" ) || suffix == QLatin1String( "ogg" ) ) ;
+			const char * icName = fileExists ? ( isAudio ? "music" : "film" ) : "link" ;
+
+			auto ic = new QLabel( rowCard ) ;
+			ic->setPixmap( pixmap( icName,tokens().muted,16 ) ) ;
+			ic->setFixedSize( 20,20 ) ;
+			ic->setAlignment( Qt::AlignCenter ) ;
+			rl->addWidget( ic ) ;
+
+			auto textCol = new QVBoxLayout() ;
+			textCol->setContentsMargins( 0,0,0,0 ) ;
+			textCol->setSpacing( 1 ) ;
+
+			const QString primary = !e.title.isEmpty() ? e.title : formatShortUrl( e.url ) ;
+			auto titleLbl = new QLabel( rowCard ) ;
+			titleLbl->setTextFormat( Qt::PlainText ) ;
+			titleLbl->setSizePolicy( QSizePolicy::Ignored,QSizePolicy::Preferred ) ;
+			titleLbl->setText( titleLbl->fontMetrics().elidedText( primary,Qt::ElideRight,360 ) ) ;
+			titleLbl->setToolTip( primary.toHtmlEscaped() ) ;
+			textCol->addWidget( titleLbl ) ;
+
+			QStringList parts ;
+			const QString site = detectSiteName( e.url ) ;
+			if( !site.isEmpty() ){
+
+				parts.append( site ) ;
+			}else if( !e.url.isEmpty() ){
+
+				parts.append( formatShortUrl( e.url ) ) ;
+			}
+			if( e.sizeBytes > 0 ){
+
+				parts.append( formatByteSize( e.sizeBytes ) ) ;
+			}
+			const QString dt = formatShortDate( e.timestamp ) ;
+			if( !dt.isEmpty() ){
+
+				parts.append( dt ) ;
+			}
+			auto metaLbl = caption( parts.join( QStringLiteral( " · " ) ),rowCard ) ;
+			metaLbl->setWordWrap( false ) ;
+			textCol->addWidget( metaLbl ) ;
+			rl->addLayout( textCol,1 ) ;
+
+			if( fileExists ){
+
+				auto openBtn = new QPushButton( rowCard ) ;
+				setRole( openBtn,Role::Icon,"play" ) ;
+				openBtn->setToolTip( QObject::tr( "Open" ) ) ;
+				const QString fp = e.filePath ;
+				QObject::connect( openBtn,&QPushButton::clicked,rowCard,[ fp ](){
+
+					if( QFileInfo::exists( fp ) ){
+
+						QDesktopServices::openUrl( QUrl::fromLocalFile( fp ) ) ;
+					}
+				} ) ;
+				rl->addWidget( openBtn ) ;
+			}
+
+			if( !e.url.isEmpty() ){
+
+				auto loadBtn = new QPushButton( rowCard ) ;
+				setRole( loadBtn,Role::Icon,"rotate-ccw" ) ;
+				loadBtn->setToolTip( QObject::tr( "Load link" ) ) ;
+				const QString u = e.url ;
+				QObject::connect( loadBtn,&QPushButton::clicked,rowCard,[ urlEditPtr,u ](){
+
+					if( urlEditPtr && urlEditPtr->isEnabled() ){
+
+						urlEditPtr->setText( u ) ;
+						urlEditPtr->setFocus() ;
+						urlEditPtr->end( false ) ;
+					}
+				} ) ;
+				rl->addWidget( loadBtn ) ;
+			}
+
+			rwList->addWidget( rowCard ) ;
+		}
+
+		recentWrapPtr->show() ;
+	} ;
+
+	onHistoryChanged( recentWrap,rebuildRecent ) ;
+	onThemeChanged( recentWrap,rebuildRecent ) ;
+	new Watch( recentWrap,{ QEvent::LanguageChange },rebuildRecent ) ;
+	rebuildRecent() ;
+
 	h->addStretch() ;
 	h->addLayout( artWrap ) ;
 	h->addSpacing( 8 ) ;
 	h->addWidget( steps ) ;
 	h->addSpacing( 14 ) ;
 	h->addLayout( pills ) ;
+	h->addSpacing( 18 ) ;
+	h->addLayout( recentRowWrap ) ;
 	h->addStretch() ;
 
 	styleTable( ui.bdTableWidgetList,44 ) ;

@@ -1,3 +1,23 @@
+Media Downloader Modern 7.4.0
+ - Modern UI & UX upgrades:
+   * Inline Recent Downloads strip on the idle Download canvas: displays up to 3 most recent
+     downloads with quick Open file and Load link buttons plus a "View all" shortcut to Ctrl+H,
+     automatically hiding when empty or while downloading.
+   * Tactile switch polish: warm accent glow halo behind active toggles and soft contact shadow
+     beneath switch knobs across Settings.
+   * Added "Copy system info" action to the Ctrl+K Command Palette.
+   * Full 17-language localization for all new v7.4.0 UI strings (243 keys validated).
+ - Upstream engine, core & packaging fixes synced through upstream/main (3c1e7fdb):
+   * Fix yt-dlp --output-na-placeholder JSON quoting bug ("\"NA\"") and surface live QuickJS
+     JavaScript challenge status messages.
+   * Sync aria2c/wget completed-filename and version parsing fixes, gallery-dl/svtplay-dl/
+     getsauce/you-get filename extraction fixes, and Win7 quickjs-ng / ffmpeg x86 / deno fixes.
+   * Fix qtimer QCoreApplication parenting and negative-interval clamping, about QString::arg
+     substitution order, tabManager startup index bounds & m_firstTime sync, copyFile flush/write
+     error checks, engines versionString negative index guards, and Flatpak/qmake packaging.
+   * Sync updated compiled upstream translations (ar, it_IT, pt_BR, uk_UA).
+
+
 Media Downloader Modern 7.3.0
  - Tactile visual craft & depth overhaul:
    * Floating modal elevation shadows around Command Palette, Recent Downloads, Shortcuts, and

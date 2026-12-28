@@ -1290,12 +1290,12 @@ QString engines::engine::versionString( const QString& data ) const
 {
 	auto a = util::split( data,'\n',true ) ;
 
-	if( m_line < a.size() ){
+	if( m_line >= 0 && m_line < a.size() ){
 
 		auto b = a[ m_line ] ;
 		auto c = util::split( b,' ',true ) ;
 
-		if( m_position < c.size() ){
+		if( m_position >= 0 && m_position < c.size() ){
 
 			auto m = c[ m_position ] ;
 

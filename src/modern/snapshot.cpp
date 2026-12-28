@@ -458,6 +458,7 @@ void startSnapshots( QWidget * window )
 				QString(),
 				QStringLiteral( "yt-dlp" ),
 				1048576 ) ;
+		check( "recentDownloads returns recorded entry",!recentDownloads( 3 ).isEmpty() && recentDownloads( 3 ).first().title == QStringLiteral( "Sample Video" ) ) ;
 		key( Qt::Key_H,Qt::ControlModifier ) ;
 	} ) ;
 	add( [ = ](){

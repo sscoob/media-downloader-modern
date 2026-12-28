@@ -2211,9 +2211,17 @@ bool utility::copyFile( const QString& s,const QString& d,bool setExePermssion )
 
 				if( m > 0 ){
 
-					dst.write( buffer.data(),m ) ;
+					if( dst.write( buffer.data(),m ) != m ){
+
+						dst.remove() ;
+						return false ;
+					}
+				}else if( m < 0 ){
+
+					dst.remove() ;
+					return false ;
 				}else{
-					if( src.size() == dst.size() ){
+					if( dst.flush() && src.size() == dst.size() ){
 
 						if( setExePermssion ){
 

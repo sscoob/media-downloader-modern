@@ -815,6 +815,16 @@ namespace
 
 			color.setAlphaF( color.alphaF() * ( 0.45 + 0.55 * m_enabled->value() ) ) ;
 
+			// Subtle warm glow behind active switches
+			if( on > 0.05 && m_enabled->value() > 0.2 ){
+
+				QColor halo = t.accent ;
+				halo.setAlphaF( ( t.dark ? 0.20 : 0.14 ) * on * m_enabled->value() ) ;
+				p.setPen( Qt::NoPen ) ;
+				p.setBrush( halo ) ;
+				p.drawRoundedRect( track.adjusted( -2.0,-2.0,2.0,2.0 ),h / 2 + 2.0,h / 2 + 2.0 ) ;
+			}
+
 			p.setPen( Qt::NoPen ) ;
 			p.setBrush( color ) ;
 			p.drawRoundedRect( track,h / 2,h / 2 ) ;
@@ -823,11 +833,17 @@ namespace
 			auto knob = 16 + 4 * m_press->value() ;
 			auto x    = 3 + ( w - 6 - knob ) * ( rtl ? 1 - on : on ) ;
 
+			const QRectF knobRect( track.left() + x,track.top() + 3,knob,16 ) ;
+
+			// Soft knob contact shadow for tactile depth
+			p.setBrush( QColor( 0,0,0,t.dark ? 70 : 48 ) ) ;
+			p.drawRoundedRect( knobRect.translated( 0.0,1.0 ),8,8 ) ;
+
 			auto knobColor = t.switchKnob ;
 			knobColor.setAlphaF( knobColor.alphaF() * ( 150 + 105 * m_enabled->value() ) / 255.0 ) ;
 
 			p.setBrush( knobColor ) ;
-			p.drawRoundedRect( QRectF( track.left() + x,track.top() + 3,knob,16 ),8,8 ) ;
+			p.drawRoundedRect( knobRect,8,8 ) ;
 
 			if( m_focus->value() > 0 ){
 

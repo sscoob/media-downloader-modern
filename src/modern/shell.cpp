@@ -6,6 +6,7 @@
 #include "theme.h"
 #include "widgets.h"
 #include "motion.h"
+#include "version.h"
 
 #include "ui_mainwindow.h"
 
@@ -22,6 +23,7 @@
 #include <QSet>
 #include <QShortcut>
 #include <QStyle>
+#include <QSysInfo>
 #include <QTabBar>
 #include <QTimer>
 #include <QUrl>
@@ -863,6 +865,20 @@ void buildShell( QWidget * window,Ui::MainWindow& ui,const ShellActions& actions
 			if( win ){
 				toggleShortcuts( win ) ;
 			}
+		},{} } ) ;
+
+		cmds.append( { "help.sysinfo",QObject::tr( "Copy system info" ),helpCat,QString(),"copy",[](){
+			QString appVersion = QStringLiteral( VERSION ) ;
+			appVersion.remove( QStringLiteral( ".git_tag" ) ) ;
+			const QString info = QStringLiteral(
+				"Media Downloader Modern %1\nQt %2\nOS: %3 (%4)\nTheme: %5" )
+				.arg( appVersion,
+				      QString::fromLatin1( qVersion() ),
+				      QSysInfo::prettyProductName(),
+				      QSysInfo::currentCpuArchitecture(),
+				      tokens().dark ? QStringLiteral( "Dark" ) : QStringLiteral( "Light" ) ) ;
+			QApplication::clipboard()->setText( info ) ;
+			toast( QObject::tr( "System info copied" ) ) ;
 		},{} } ) ;
 
 		return cmds ;

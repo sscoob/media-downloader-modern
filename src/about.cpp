@@ -67,11 +67,12 @@ void about::retranslateUi()
 	auto banner1 = QObject::tr( "This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any later version." ) ;
 	auto banner2 = QObject::tr( "This program is distributed in the hope that it will be useful,but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details." ) ;
 
-	auto about = QString( "<br><br><center>%1: %2<br><br>%3%4: %5, Francis Banyikwa<br><br>%6: mhogomchungu@gmail.com<br><br>%7<br><br>%8: GPLv2+<br><br>" + banner1 + "<br><br>" + banner2 + "<br><br>" + this->language() + "</center>" ) ;
-
 	auto vv = utility::aboutVersionInfo() ;
 
-	auto m = about.arg( version,vv,QtVersion,copyright,COPYRIGHT,email,website,license ) ;
+	auto m = QString( "<br><br><center>%1: %2<br><br>%3%4: %5, Francis Banyikwa<br><br>%6: mhogomchungu@gmail.com<br><br>%7<br><br>%8: GPLv2+<br><br>" )
+			.arg( version,vv,QtVersion,copyright,COPYRIGHT,email,website,license ) ;
+
+	m += banner1 + "<br><br>" + banner2 + "<br><br>" + this->language() + "</center>" ;
 
 	auto intro = QObject::tr( "A redesigned frontend by sscoob, based on Media Downloader %1 by Francis Banyikwa." ).arg( UPSTREAM_VERSION ) ;
 	auto title = QStringLiteral( "<center><h2>Media Downloader Modern</h2><p>%1</p><a href=\"https://github.com/sscoob/media-downloader-modern\">sscoob/media-downloader-modern</a></center>" ).arg( intro.toHtmlEscaped() ) ;

@@ -25,10 +25,13 @@ utility::addJsonCmd::entry::args quickjs_ng::entryCmd( const QString& e )
 
 	if( e == "Windows" ){
 
+		const auto& amd64Exe = utility::platformIsAncientWindows() ? quickjs_ng::win32ExeName()
+									   : quickjs_ng::win64ExeName() ;
+
 		data.emplace_back( "win7x86",quickjs_ng::win32ExeName() ) ;
-		data.emplace_back( "win7amd64",quickjs_ng::win64ExeName() ) ;
+		data.emplace_back( "win7amd64",quickjs_ng::win32ExeName() ) ;
 		data.emplace_back( "x86",quickjs_ng::win32ExeName() ) ;
-		data.emplace_back( "amd64",quickjs_ng::win64ExeName() ) ;
+		data.emplace_back( "amd64",amd64Exe ) ;
 
 	}else if( e == "MacOS" ){
 
@@ -178,10 +181,16 @@ quickjs_ng::quickjs_ng( const engines& e,const engines::engine& s,QJsonObject& )
 
 utils::misc::string quickjs_ng::win32ExeName()
 {
-	return "qjs-windows-x86.exe" ;
+	/*
+	 * Old supported version of gcc requires these braces
+	 */
+	return { "qjs-windows-x86.exe" } ;
 }
 
 utils::misc::string quickjs_ng::win64ExeName()
 {
-	return "qjs-windows-x86_64.exe" ;
+	/*
+	 * Old supported version of gcc requires these braces
+	 */
+	return { "qjs-windows-x86_64.exe" } ;
 }

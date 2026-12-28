@@ -21,50 +21,7 @@
 #include "../utility.h"
 #include "../settings.h"
 
-#include <mutex>
-#include <unordered_map>
-
-namespace
-{
-struct aria2cFilterState
-{
-	size_t lastIndex = 0 ;
-	QByteArray error ;
-} ;
-
-struct aria2cFilterStateTable
-{
-	std::mutex mutex ;
-	std::unordered_map< const aria2c::aria2c_dlFilter *,aria2cFilterState > states ;
-} ;
-
-aria2cFilterStateTable& aria2cFilterStates()
-{
-	static aria2cFilterStateTable table ;
-	return table ;
-}
-
-aria2cFilterState getAria2cFilterState( const aria2c::aria2c_dlFilter * filter )
-{
-	auto& t = aria2cFilterStates() ;
-	std::lock_guard< std::mutex > lock( t.mutex ) ;
-	return t.states[ filter ] ;
-}
-
-void setAria2cFilterState( const aria2c::aria2c_dlFilter * filter,const aria2cFilterState& state )
-{
-	auto& t = aria2cFilterStates() ;
-	std::lock_guard< std::mutex > lock( t.mutex ) ;
-	t.states[ filter ] = state ;
-}
-
-void eraseAria2cFilterState( const aria2c::aria2c_dlFilter * filter )
-{
-	auto& t = aria2cFilterStates() ;
-	std::lock_guard< std::mutex > lock( t.mutex ) ;
-	t.states.erase( filter ) ;
-}
-}
+#include <QUrl>
 
 QJsonObject aria2c::controlStructure()
 {
@@ -89,7 +46,7 @@ QJsonObject aria2c::set( QJsonObject obj,const QJsonObject& )
 
 	obj.insert( "DefaultListCmdOptions",QJsonArray() ) ;
 
-	if( utility::platformIsWindows() ){
+	if( utility::platformIsWindows() || utility::platformisFlatPak() ){
 
 		obj.insert( "DownloadUrl","https://api.github.com/repos/motrixapp/aria2/releases/latest" ) ;
 	}
@@ -196,9 +153,20 @@ bool aria2c::foundNetworkUrl( const QString& e )
 		}else{
 			return e.endsWith( "win32-x64.zip" ) ;
 		}
-	}else{
-		return false ;
+
+	}else if( utility::platformisFlatPak() ){
+
+		if( cpu.aarch64() ){
+
+			return e.endsWith( "-linux-arm64.tar.gz" ) ;
+
+		}else if( cpu.x86_64()){
+
+			return e.endsWith( "-linux-x64.tar.gz" ) ;
+		}
 	}
+
+	return false ;
 }
 
 QByteArray& aria2c::trimProgressLine( QByteArray& e )
@@ -310,13 +278,13 @@ void aria2c::updateDownLoadCmdOptions( const engines::engine::baseEngine::update
 				       bool s,
 				       const QStringList& extraOpts )
 {
-	engines::engine::baseEngine::updateDownLoadCmdOptions( e,s,extraOpts ) ;
-
 	if( !e.ourOptions.contains( "-d" ) ){
 
 		e.ourOptions.append( "-d" ) ;
 		e.ourOptions.append( m_engines.Settings().downloadFolder() ) ;
 	}
+
+	engines::engine::baseEngine::updateDownLoadCmdOptions( e,s,extraOpts ) ;
 }
 
 aria2c::aria2c_dlFilter::aria2c_dlFilter( settings&,const engines::engine& engine,int id ) :
@@ -330,49 +298,50 @@ const QByteArray& aria2c::aria2c_dlFilter::operator()( Logger::Data& s )
 {
 	const auto data = s.toStringList() ;
 
-	auto state = getAria2cFilterState( this ) ;
+	for( const auto& m : data ){
 
-	if( state.lastIndex > data.size() ){
+		const auto& e = m.data() ;
 
-		state.lastIndex = data.size() ;
-	}
+		auto b = e.indexOf( "filename%3D" ) ;
 
-	struct stateUpdater
-	{
-		const aria2c_dlFilter * self ;
-		aria2cFilterState& state ;
-		~stateUpdater()
-		{
-			setAria2cFilterState( self,state ) ;
+		if( b != -1 ){
+
+			auto r = e.mid( b + 11 ) ;
+
+			b = r.indexOf( "&" ) ;
+
+			auto raw = ( b != -1 ) ? r.mid( 0,b ) : r ;
+			auto decoded = QUrl::fromPercentEncoding( raw ).toUtf8().trimmed() ;
+
+			if( !decoded.isEmpty() ){
+
+				m_fileName = decoded ;
+
+				s.addFileName( m_fileName ) ;
+			}
 		}
-	} updater{ this,state } ;
-
-	while( state.lastIndex < data.size() ){
-
-		const auto& e = data[ state.lastIndex ] ;
-		state.lastIndex++ ;
-
 		if( e.contains( " Download complete: " ) ){
 
-			m_fileName = e.mid( e.indexOf( " Download complete: " ) + 20 ) ;
+			auto completed = e.mid( e.indexOf( " Download complete: " ) + 20 ).trimmed() ;
 
-			s.addFileName( m_fileName ) ;
+			if( !completed.isEmpty() ){
+
+				m_fileName = completed ;
+
+				s.addFileName( m_fileName ) ;
+			}
+
+			break ;
 
 		}else if( e.contains( "Unrecognized URI or unsupported protocol" ) ){
 
-			state.error = "Unrecognized URI or unsupported protocol" ;
-			m_tmp = state.error ;
+			m_tmp = "Unrecognized URI or unsupported protocol" ;
 			return m_tmp ;
 
 		}else if( e.contains( "failed:No address returned" ) ){
 
-			state.error = "failed:No address returned" ;
-			m_tmp = state.error ;
+			m_tmp = "failed:No address returned" ;
 			return m_tmp ;
-
-		}else if( e.contains( "[ERROR]" ) ){
-
-			state.error = e ;
 		}
 	}
 
@@ -399,27 +368,92 @@ const QByteArray& aria2c::aria2c_dlFilter::operator()( Logger::Data& s )
 
 		aria2c::trimProgressLine( m_tmp ) ;
 
-		return m_tmp ;
-	}
+		if( !m_fileName.isEmpty() ){
 
-	if( !state.error.isEmpty() ){
-
-		if( m_fileName.isEmpty() || ( s.doneDownloading() && utility::stringConstants::downloadFailed( s.lastText() ) ) ){
-
-			m_tmp = state.error ;
-			return m_tmp ;
+			m_tmp = m_fileName + "\n" + m_tmp ;
 		}
+
+		return m_tmp ;
 	}
 
 	if( m_fileName.isEmpty() ){
 
-		return m_preProcessing.text() ;
+		if( s.doneDownloading() ){
+
+			if( data.size() ){
+
+				auto url = this->url( data[ 0 ] ) ;
+
+				auto fileName = this->fileName( url ) ;
+
+				if( fileName.isEmpty() ){
+
+					if( !url.isEmpty() ){
+
+						m_fileName = url ;
+
+						return m_fileName ;
+					}
+				}else{
+					m_fileName = fileName ;
+
+					s.addFileName( m_fileName ) ;
+
+					return m_fileName ;
+				}
+			}
+
+			m_tmp.clear() ;
+
+			return m_tmp ;
+		}else{
+			return m_preProcessing.text() ;
+		}
 	}else{
 		return m_fileName ;
 	}
 }
 
+QByteArray aria2c::aria2c_dlFilter::url( const QByteArray& m )
+{
+	auto s = m.lastIndexOf( " " ) ;
+
+	if( s == -1 ){
+
+		return {} ;
+	}else{
+		auto e = m.mid( s + 1 ).mid( 1 ) ;
+
+		e.chop( 1 ) ;
+
+		return e ;
+	}
+}
+
+QByteArray aria2c::aria2c_dlFilter::fileName( const QByteArray& m )
+{
+	auto s = m.lastIndexOf( "/" ) ;
+
+	if( s == -1 ){
+
+		return {} ;
+	}else{
+		auto e = m.mid( s + 1 ) ;
+
+		if( e.endsWith( '"' ) ){
+
+			e.chop( 1 ) ;
+		}
+
+		if( e.contains( "." ) ){
+
+			return e ;
+		}else{
+			return {} ;
+		}
+	}
+}
+
 aria2c::aria2c_dlFilter::~aria2c_dlFilter()
 {
-	eraseAria2cFilterState( this ) ;
 }

@@ -60,6 +60,8 @@ namespace modern
 	void recordDownload( const HistoryEntry& entry ) ;
 	void recordDownload( const QString& title,const QString& url,const QString& filePath,
 			     const QString& engine = QString(),qint64 sizeBytes = 0 ) ;
+	QList< HistoryEntry > recentDownloads( int limit = 3 ) ;
+	void onHistoryChanged( QObject * owner,std::function< void() > callback ) ;
 	void openHistoryDrawer( QWidget * host ) ;
 	bool isHistoryDrawerOpen( QWidget * host ) ;
 	void toggleShortcuts( QWidget * host ) ;

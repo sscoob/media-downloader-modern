@@ -36,7 +36,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace
+namespace local
 {
 struct ytDlpFilterCursorTable
 {
@@ -44,32 +44,33 @@ struct ytDlpFilterCursorTable
 	std::unordered_map< const yt_dlp::yt_dlplFilter *,size_t > cursors ;
 } ;
 
-ytDlpFilterCursorTable& ytDlpFilterCursors()
+static ytDlpFilterCursorTable& ytDlpFilterCursors()
 {
 	static ytDlpFilterCursorTable table ;
 	return table ;
 }
 
-size_t getYtDlpFilterCursor( const yt_dlp::yt_dlplFilter * filter )
+static size_t getYtDlpFilterCursor( const yt_dlp::yt_dlplFilter& filter )
 {
 	auto& t = ytDlpFilterCursors() ;
 	std::lock_guard< std::mutex > lock( t.mutex ) ;
-	return t.cursors[ filter ] ;
+	return t.cursors[ &filter ] ;
 }
 
-void setYtDlpFilterCursor( const yt_dlp::yt_dlplFilter * filter,size_t index )
+static void setYtDlpFilterCursor( const yt_dlp::yt_dlplFilter& filter,size_t index )
 {
 	auto& t = ytDlpFilterCursors() ;
 	std::lock_guard< std::mutex > lock( t.mutex ) ;
-	t.cursors[ filter ] = index ;
+	t.cursors[ &filter ] = index ;
 }
 
-void eraseYtDlpFilterCursor( const yt_dlp::yt_dlplFilter * filter )
+static void eraseYtDlpFilterCursor( const yt_dlp::yt_dlplFilter& filter )
 {
 	auto& t = ytDlpFilterCursors() ;
 	std::lock_guard< std::mutex > lock( t.mutex ) ;
-	t.cursors.erase( filter ) ;
+	t.cursors.erase( &filter ) ;
 }
+
 }
 
 const char * yt_dlp::testYtDlpMetadata()
@@ -1665,7 +1666,11 @@ void yt_dlp::updateGetPlaylistCmdOptions( QStringList& e )
 void yt_dlp::updateCmdOptions( QStringList& e )
 {
 	e.append( "--output-na-placeholder" ) ;
-	e.append( "NA" ) ;
+	/*
+	 * NA is required to be surrounded by double quotes because it ends up "as is"
+	 * in json structure.
+	 */
+	e.append( "\"NA\"" ) ;
 }
 
 yt_dlp::yt_dlplFilter::yt_dlplFilter( int processId,
@@ -1774,7 +1779,7 @@ const QByteArray& yt_dlp::yt_dlplFilter::operator()( Logger::Data& s )
 
 yt_dlp::yt_dlplFilter::~yt_dlplFilter()
 {
-	eraseYtDlpFilterCursor( this ) ;
+	local::eraseYtDlpFilterCursor( *this ) ;
 }
 
 QByteArray yt_dlp::yt_dlplFilter::fileName( const Logger::Data& s )
@@ -1812,7 +1817,7 @@ bool yt_dlp::yt_dlplFilter::hasNewError( const std::vector< QByteArray >& errors
 
 const QByteArray& yt_dlp::yt_dlplFilter::parseOutput( const Logger::Data::QByteArrayList& data,bool checkErrors )
 {
-	auto lastIndex = getYtDlpFilterCursor( this ) ;
+	auto lastIndex = local::getYtDlpFilterCursor( *this ) ;
 
 	if( lastIndex > data.size() ){
 
@@ -1821,13 +1826,13 @@ const QByteArray& yt_dlp::yt_dlplFilter::parseOutput( const Logger::Data::QByteA
 
 	struct cursorUpdater
 	{
-		const yt_dlplFilter * self ;
+		const yt_dlplFilter& self ;
 		size_t& index ;
 		~cursorUpdater()
 		{
-			setYtDlpFilterCursor( self,index ) ;
+			local::setYtDlpFilterCursor( self,index ) ;
 		}
-	} updater{ this,lastIndex } ;
+	} updater{ *this,lastIndex } ;
 
 	while( lastIndex < data.size() ){
 
@@ -1928,6 +1933,17 @@ const QByteArray& yt_dlp::yt_dlplFilter::parseOutput( const Logger::Data::QByteA
 			m_tmp = engines::engine::mediaAlreadInArchiveText().toUtf8() ;
 
 			return m_tmp ;
+		}
+		if( e.contains( "Solving JS challenges using quickjs" ) ){
+
+			if( !m_sjChallengeDisplaced ){
+
+				m_sjChallengeDisplaced = true ;
+
+				m_tmp = QObject::tr( "Solving JavaScript challenges And This May Take A While" ).toUtf8() ;
+
+				return m_tmp ;
+			}
 		}
 	}
 

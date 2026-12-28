@@ -132,9 +132,9 @@ static QJsonObject createObj( QJsonObject obj )
 
 	obj.insert( "SkipLineWithText",QJsonArray() ) ;
 
-	obj.insert( "RemoveText",QJsonArray() ) ;
+	//obj.insert( "RemoveText",utility::QJsonArrayJoin( " " ) ) ;
 
-	obj.insert( "SplitLinesBy",QJsonArray() ) ;
+	//obj.insert( "SplitLinesBy",utility::QJsonArrayJoin( "\r","\n" ) ) ;
 
 	obj.insert( "PlayListIdArguments",QJsonArray() ) ;
 
@@ -256,10 +256,6 @@ wget::wget( const engines& e,const engines::engine& s,QJsonObject& ) :
 	engines::engine::baseEngine( e.Settings(),s,e.processEnvironment() ),
 	m_csi_regex( "\x1b\\[[0-9;]*[a-zA-Z]" )
 {
-	if( s.name().contains( "wget2",Qt::CaseInsensitive ) ){
-
-		m_isWget2 = true ;
-	}
 }
 
 void wget::updateDownLoadCmdOptions( const engines::engine::baseEngine::updateOpts& s,
@@ -314,23 +310,24 @@ void wget::setWgetVersion( const utils::qprocess::outPut& r )
 
 		auto m = util::split( r.stdOut,"\n" ) ;
 
-		if( !m.isEmpty() ){
+		if( m.isEmpty() ){
 
-			auto s = util::split( m[ 0 ]," " ) ;
+			return ;
+		}
 
-			if( s.size() > 2 ){
+		auto s = util::split( m[ 0 ]," " ) ;
 
-				util::version ver = s[ 2 ] ;
+		if( s.size() > 2 ){
 
-				if( ver >= "2.0.0" && ver < "2.2.0" ){
+			util::version ver = s[ 2 ] ;
 
-					m_isWget2_legacy = true ;
-					m_isWget2 = false ;
+			if( ver >= "2.0.0" && ver < "2.2.0" ){
 
-				}else if( ver >= "2.2.0" ){
+				m_isWget2_legacy = true ;
 
-					m_isWget2 = true ;
-				}
+			}else if( ver >= "2.2.0" ){
+
+				m_isWget2 = true ;
 			}
 		}
 	}
@@ -466,18 +463,18 @@ QByteArray wget::wgetFilter::uiText( const QByteArray& e,const QByteArray& p,con
 		}
 	}
 
-	if( size > 3 && !this->wget2() && m[ 2 ] == "eta" ){
+	if( size > 3 && !this->wget2() ){
 
 		auto w = m[ 3 ] ;
 
 		auto t = QObject::tr( "Time Left" ) ;
 
-		if( result.endsWith( ", " ) ){
+		if( !result.endsWith( '\n' ) && !result.endsWith( ", " ) ){
 
-			result += t + ": " + w ;
-		}else{
-			result += ", " + t + ": " + w ;
+			result += ", " ;
 		}
+
+		result += t + ": " + w ;
 
 		if( size > 4 ){
 
@@ -491,12 +488,12 @@ QByteArray wget::wgetFilter::uiText( const QByteArray& e,const QByteArray& p,con
 
 		auto t = QObject::tr( "Downloaded" ) ;
 
-		if( result.endsWith( ", " ) ){
+		if( !result.endsWith( '\n' ) && !result.endsWith( ", " ) ){
 
-			result += t + ": " + w ;
-		}else{
-			result += ", " + t + ": " + w ;
+			result += ", " ;
 		}
+
+		result += t + ": " + w ;
 
 		if( !length.isEmpty() && length != "N/A" ){
 
@@ -565,11 +562,143 @@ wget::wgetFilter::~wgetFilter()
 {
 }
 
-static QByteArray wgetFileName( const QByteArray& name )
+QByteArray wget::wgetFilter::wget2ProgressLine( const QByteArray& m )
+{
+	auto s = m.indexOf( "% [" ) ;
+
+	if( s != -1 ){
+
+		auto l = m.mid( s ) ;
+
+		for( int i = s - 1 ; i >= 0 ; i-- ){
+
+			if( m[ i ] != ' ' ){
+
+				l.prepend( m[ i ] ) ;
+			}else{
+				break ;
+			}
+		}
+
+		auto a = l.indexOf( '[' ) ;
+
+		auto b = l.indexOf( ']' ) ;
+
+		if( a != -1 && b != -1 ){
+
+			auto aa = l.mid( 0,a ) ;
+
+			auto bb = l.mid( b + 1 ) ;
+
+			return this->uiText( bb,aa,{} ).mid( 1 ) ;
+		}else{
+			return {} ;
+		}
+	}else{
+		auto b = m.indexOf( ']' ) ;
+
+		if( b != -1 ){
+
+			return this->uiText( m.mid( b + 1 ),{},{} ) ;
+		}else{
+			return {} ;
+		}
+	}
+}
+
+QByteArray wget::wgetFilter::wget1ProgressLine( const QByteArray& m )
+{
+	auto s = m.indexOf( "%[" ) ;
+
+	if( s != -1 ){
+
+		auto l = m.mid( s ) ;
+
+		for( int i = s - 1 ; i >= 0 ; i-- ){
+
+			if( m[ i ] != ' ' ){
+
+				l.prepend( m[ i ] ) ;
+			}else{
+				break ;
+			}
+		}
+
+		auto a = l.indexOf( '[' ) ;
+
+		auto b = l.indexOf( ']' ) ;
+
+		if( a != -1 && b != -1 ){
+
+			auto aa = l.mid( 0,a ) ;
+
+			auto bb = l.mid( b + 1 ) ;
+
+			return this->uiText( bb,aa,m_length ) ;
+		}else{
+			return {} ;
+		}
+	}else{
+		auto b = m.indexOf( ']' ) ;
+
+		if( b != -1 ){
+
+			return this->uiText( m.mid( b + 1 ),"",m_length ) ;
+		}else{
+			return {} ;
+		}
+	}
+}
+
+const QByteArray& wget::wgetFilter::processWget1( const QByteArray& line,Logger::Data& e )
+{
+	this->setwget1Title( line ) ;
+
+	return this->processWget( this->wget1ProgressLine( e.lastText() ) ) ;
+}
+
+const QByteArray& wget::wgetFilter::processWget2( const QByteArray& line,Logger::Data& e )
+{
+	this->setwget2Title( line,e ) ;
+
+	return this->processWget( this->wget2ProgressLine( e.lastText() ) ) ;
+}
+
+const QByteArray& wget::wgetFilter::processWget( const QByteArray& m )
+{
+	if( !m.isEmpty() ){
+
+		m_progress = m ;
+	}
+
+	if( m_title.isEmpty() ){
+
+		if( m_progress.isEmpty() ){
+
+			m_tmp = m_preProcessing.text() ;
+		}else{
+			m_tmp = m_progress ;
+		}
+	}else{
+		auto separator = m_progress.startsWith( "\n" ) ? "" : "\n" ;
+
+		if( m_progress.isEmpty() ){
+
+			m_tmp = m_title + separator + m_preProcessing.text() ;
+		}else{
+			m_tmp = m_title + separator + m_progress ;
+		}
+	}
+
+	return m_tmp ;
+}
+
+QByteArray wget::wgetFilter::wgetFileName( const QByteArray& name )
 {
 	if( name.size() >= 2 && name.startsWith( '\'' ) && name.endsWith( '\'' ) ){
 
 		return name.mid( 1,name.size() - 2 ) ;
+
 	}else if( name.startsWith( "‘" ) && name.endsWith( "’" ) ){
 
 		auto quoteSize = QByteArray( "‘" ).size() ;
@@ -580,192 +709,15 @@ static QByteArray wgetFileName( const QByteArray& name )
 	}
 }
 
-const QByteArray& wget::wgetFilter::processWget1( const QByteArray& line,Logger::Data& e )
-{
-	if( m_title.isEmpty() || m_length.isEmpty() ){
-
-		const auto lines = util::split( line,'\n' ) ;
-
-		if( m_title.isEmpty() ){
-
-			for( const auto& it : lines ){
-
-				if( it.startsWith( "Saving to: " ) ){
-
-					m_title = wgetFileName( it.mid( 11 ) ) ;
-
-					break ;
-				}
-			}
-		}
-
-		if( m_length.isEmpty() ){
-
-			for( const auto& it : lines ){
-
-				if( it.startsWith( "Length: " ) ){
-
-					auto m = util::split( it,' ',true ) ;
-
-					if( m.size() > 2 ){
-
-						if( m[ 1 ] == "unspecified" ){
-
-							m_length = "N/A" ;
-						}else{
-							if( m[ 2 ].startsWith( '(' ) ){
-
-								m_length = m[ 2 ].toUtf8() ;
-							}else{
-								m_length = m[ 1 ].toUtf8() ;
-							}
-
-							m_length.replace( "(","" ) ;
-							m_length.replace( ")","" ) ;
-							m_length.replace( ",","" ) ;
-						}
-					}
-
-					break ;
-				}
-			}
-		}
-	}
-
-	if( e.lastLineIsProgressLine() ){
-
-		if( m_title.isEmpty() ){
-
-			return e.lastText() ;
-		}else{
-			const auto m = e.lastText() ;
-
-			auto s = m.indexOf( "%[" ) ;
-
-			if( s != -1 ){
-
-				auto l = m.mid( s ) ;
-
-				for( int i = s - 1 ; i >= 0 ; i-- ){
-
-					if( m[ i ] != ' ' ){
-
-						l.prepend( m[ i ] ) ;
-					}else{
-						break ;
-					}
-				}
-
-				auto a = l.indexOf( '[' ) ;
-
-				auto b = l.indexOf( ']' ) ;
-
-				if( a != -1 && b != -1 ){
-
-					auto aa = l.mid( 0,a ) ;
-
-					auto bb = l.mid( b + 1 ) ;
-
-					m_tmp = m_title + this->uiText( bb,aa,m_length ) ;
-				}else{
-					m_tmp = m_title + "\n" + m_preProcessing.text() ;
-				}
-			}else{
-				auto b = m.indexOf( ']' ) ;
-
-				if( b != -1 ){
-
-					m_tmp = m_title + this->uiText( m.mid( b + 1 ),"",m_length ) ;
-				}else{
-					return m_preProcessing.text() ;
-				}
-			}
-
-			return m_tmp ;
-		}
-	}else{
-		if( m_title.isEmpty() ){
-
-			return m_preProcessing.text() ;
-		}else{
-			m_tmp = m_title + "\n" + m_preProcessing.text() ;
-			return m_tmp ;
-		}
-	}
-}
-
-const QByteArray& wget::wgetFilter::processWget2( const QByteArray& line,Logger::Data& e )
-{
-	auto m = e.lastText() ;
-
-	this->setwget2Title( line,m,e ) ;
-
-	if( this->progressLine( m ) ){
-
-		auto s = m.indexOf( "% [" ) ;
-
-		if( s != -1 ){
-
-			auto l = m.mid( s ) ;
-
-			for( int i = s - 1 ; i >= 0 ; i-- ){
-
-				if( m[ i ] != ' ' ){
-
-					l.prepend( m[ i ] ) ;
-				}else{
-					break ;
-				}
-			}
-
-			auto a = l.indexOf( '[' ) ;
-
-			auto b = l.indexOf( ']' ) ;
-
-			if( a != -1 && b != -1 ){
-
-				auto aa = l.mid( 0,a ) ;
-
-				auto bb = l.mid( b + 1 ) ;
-
-				if( m_title.isEmpty() ){
-
-					m_tmp = this->uiText( bb,aa,{} ).mid( 1 ) ;
-				}else{
-					m_tmp = m_title + this->uiText( bb,aa,{} ) ;
-				}
-			}else{
-				return m_preProcessing.text() ;
-			}
-		}else{
-			auto b = m.indexOf( ']' ) ;
-
-			if( b != -1 ){
-
-				if( m_title.isEmpty() ){
-
-					m_tmp = this->uiText( m.mid( b + 1 ),{},{} ).mid( 1 ) ;
-				}else{
-					m_tmp = m_title + this->uiText( m.mid( b + 1 ),{},{} ) ;
-				}
-			}else{
-				return m_preProcessing.text() ;
-			}
-		}
-
-		return m_tmp ;
-	}else{
-		return m_preProcessing.text() ;
-	}
-}
-
 bool wget::wgetFilter::wget2() const
 {
 	return m_isWget2 || m_isWget2_legacy ;
 }
 
-void wget::wgetFilter::setwget2Title( const QByteArray& line,const QByteArray& m,Logger::Data& e )
+void wget::wgetFilter::setwget2Title( const QByteArray& line,Logger::Data& e )
 {
+	const auto& m = e.lastText() ;
+
 	if( m_isWget2 ){
 
 		utility::reverseIterator( util::split( line,'\n' ) ).forEach( [ & ]( const QByteArray& it ){
@@ -774,12 +726,7 @@ void wget::wgetFilter::setwget2Title( const QByteArray& line,const QByteArray& m
 
 			if( m != -1 ){
 
-				auto s = it.mid( m + 8 ).trimmed() ;
-
-				if( s.endsWith( '\'' ) ){
-
-					s.chop( 1 ) ;
-				}
+				auto s = this->wgetFileName( it.mid( m + 7 ) ) ;
 
 				if( m_title != s ){
 
@@ -815,20 +762,22 @@ void wget::wgetFilter::setwget2Title( const QByteArray& line,const QByteArray& m
 				return true ;
 			} ) ;
 
-			if( !cmd.isEmpty() ){
+			if( !cmd.isEmpty() && i > 0 ){
 
-				auto e = util::split( cmd,'/' ).last() ;
+				auto parts = util::split( cmd,'/' ) ;
 
-				if( !e.isEmpty() && e.endsWith( '"' ) ){
+				if( !parts.isEmpty() ){
 
-					e = e.mid( 0,e.size() - 1 ) ;
-				}
+					auto e = parts.last() ;
 
-				if( i > 0 ){
+					if( e.endsWith( '"' ) || e.endsWith( '\'' ) ){
+
+						e.chop( 1 ) ;
+					}
 
 					m_title = m.mid( 0,i ).trimmed() ;
 
-					if( e.startsWith( m_title ) ){
+					if( !m_title.isEmpty() && e.startsWith( m_title ) ){
 
 						m_title = e ;
 					}
@@ -838,7 +787,50 @@ void wget::wgetFilter::setwget2Title( const QByteArray& line,const QByteArray& m
 	}
 }
 
-bool wget::wgetFilter::progressLine( const QByteArray& e )
+void wget::wgetFilter::setwget1Title( const QByteArray& line )
 {
-	return e.contains( "%[" ) || e.contains( "% [") || e.contains( "<=>" ) ;
+	if( m_title.isEmpty() || m_length.isEmpty() ){
+
+		const auto lines = util::split( line,'\n' ) ;
+
+		if( m_title.isEmpty() ){
+
+			for( const auto& it : lines ){
+
+				if( it.startsWith( "Saving to: " ) ){
+
+					m_title = this->wgetFileName( it.mid( 11 ) ) ;
+
+					break ;
+				}
+			}
+		}
+
+		if( m_length.isEmpty() ){
+
+			for( const auto& it : lines ){
+
+				if( it.startsWith( "Length: " ) ){
+
+					auto m = util::split( it,' ',true ) ;
+
+					if( m.size() > 2 ){
+
+						if( m[ 1 ] == "unspecified" ){
+
+							m_length = "N/A" ;
+						}else{
+							m_length = m[ 2 ].toUtf8() ;
+
+							m_length.replace( "(","" ) ;
+							m_length.replace( ")","" ) ;
+							m_length.replace( ",","" ) ;
+						}
+					}
+
+					break ;
+				}
+			}
+		}
+	}
 }

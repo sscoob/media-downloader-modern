@@ -48,6 +48,32 @@ std::function< bool() > g_enabled ;
 QList< HistoryEntry > g_entries ;
 bool g_loaded = false ;
 
+struct HistoryListener
+{
+	QPointer< QObject > owner ;
+	std::function< void() > callback ;
+} ;
+
+QList< HistoryListener > g_historyListeners ;
+
+void notifyHistoryChanged()
+{
+	for( int i = g_historyListeners.size() - 1 ; i >= 0 ; --i ){
+
+		if( !g_historyListeners[ i ].owner ){
+
+			g_historyListeners.removeAt( i ) ;
+			continue ;
+		}
+
+		const auto cb = g_historyListeners[ i ].callback ;
+		if( cb ){
+
+			cb() ;
+		}
+	}
+}
+
 QString historyFilePath()
 {
 	if( !g_dataPath ){
@@ -267,6 +293,7 @@ public:
 
 			g_entries.clear() ;
 			saveHistory() ;
+			notifyHistoryChanged() ;
 			populate() ;
 		} ) ;
 
@@ -602,6 +629,29 @@ void recordDownload( const HistoryEntry& entry )
 	}
 
 	saveHistory() ;
+	notifyHistoryChanged() ;
+}
+
+QList< HistoryEntry > recentDownloads( int limit )
+{
+	ensureLoaded() ;
+
+	if( limit <= 0 || g_entries.size() <= limit ){
+
+		return g_entries ;
+	}
+
+	return g_entries.mid( 0,limit ) ;
+}
+
+void onHistoryChanged( QObject * owner,std::function< void() > callback )
+{
+	if( !owner || !callback ){
+
+		return ;
+	}
+
+	g_historyListeners.append( { owner,std::move( callback ) } ) ;
 }
 
 void recordDownload( const QString& title,const QString& url,const QString& filePath,
